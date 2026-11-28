@@ -11,6 +11,11 @@ description = "Build the Tauri desktop app"
 depends = ["install"]
 run = "npm run tauri build"
 
+[tasks.check]
+description = "Run ESLint and verify Prettier formatting"
+depends = ["install"]
+run = ["npm run lint", "npm run format:check"]
+
 [tasks.start]
 description = "Start the Tauri desktop app"
 depends = ["install"]
