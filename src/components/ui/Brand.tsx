@@ -11,7 +11,6 @@ export function Brand({ compact = false }: BrandProps) {
             {!compact ? (
                 <div>
                     <div className="text-sm font-semibold tracking-[0.18em] text-stone-800 uppercase">Kauri</div>
-                    <div className="mt-0.5 text-[10px] tracking-wide text-stone-400">MONEY, ROOTED</div>
                 </div>
             ) : (
                 <span className="text-sm font-semibold tracking-[0.18em] text-stone-800 uppercase">Kauri</span>

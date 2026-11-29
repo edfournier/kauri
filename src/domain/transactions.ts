@@ -2,12 +2,6 @@ export type TransactionKind = "expense" | "income" | "refund";
 export type TransactionStatus = "posted" | "pending";
 export type TransactionSource = "manual" | "plaid" | "demo";
 
-export type TransactionCategory = {
-    id: string;
-    name: string;
-    color: string;
-};
-
 export type FinanceTransaction = {
     id: string;
     date: string;

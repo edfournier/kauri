@@ -1,13 +1,16 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
-import type { NewTransaction, TransactionCategory, TransactionKind } from "../../domain/transactions";
+import type { BudgetCategory } from "../../domain/budgets";
+import type { NewTransaction, TransactionKind } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
+import { FilterDropdown } from "../../components/ui/FilterDropdown";
+import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { Modal } from "../../components/ui/Modal";
 
 const kinds: TransactionKind[] = ["expense", "income", "refund"];
 
 type TransactionDialogProps = {
-    categories: TransactionCategory[];
+    categories: BudgetCategory[];
     onClose: () => void;
     onSave: (transaction: NewTransaction) => void;
 };
@@ -17,6 +20,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
     const [description, setDescription] = useState("");
     const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
     const [amount, setAmount] = useState("");
+
     const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
     const [error, setError] = useState("");
 
@@ -87,31 +91,28 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         </div>
                     </Field>
                     <Field label="Date">
-                        <input
-                            required
-                            type="date"
+                        <CalendarPicker
+                            mode="date"
                             value={date}
-                            onChange={(event) => setDate(event.target.value)}
-                            className="form-input"
+                            onChange={setDate}
+                            ariaLabel="Choose transaction date"
                         />
                     </Field>
                 </div>
-                {kind !== "income" && (
+                <div className={kind === "income" ? "invisible" : undefined} aria-hidden={kind === "income"}>
                     <Field label="Category">
-                        <select
+                        <FilterDropdown
                             value={categoryId}
-                            onChange={(event) => setCategoryId(event.target.value)}
-                            className="form-input"
-                        >
-                            <option value="">Uncategorized</option>
-                            {categories.map((category) => (
-                                <option key={category.id} value={category.id}>
-                                    {category.name}
-                                </option>
-                            ))}
-                        </select>
+                            ariaLabel="Transaction category"
+                            noTopMargin
+                            onChange={setCategoryId}
+                            options={[
+                                { value: "", label: "Uncategorized" },
+                                ...categories.map((category) => ({ value: category.id, label: category.name })),
+                            ]}
+                        />
                     </Field>
-                )}
+                </div>
                 {error && (
                     <p role="alert" className="text-xs text-rose-700">
                         {error}

@@ -3,7 +3,8 @@ import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { StubTransactionService } from "./services/stub/transaction-service";
-import { ServiceProvider } from "./contexts/ServiceContext";
+import { StubBudgetService } from "./services/stub/budget-service";
+import { ServiceProvider } from "./contexts/ServiceProvider";
 import type { Services } from "./contexts/ServiceContext";
 import "./globals.css";
 
@@ -22,6 +23,7 @@ const queryClient = new QueryClient({
 
 const services = {
     transactions: new StubTransactionService(),
+    budgets: new StubBudgetService(),
 } satisfies Services;
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

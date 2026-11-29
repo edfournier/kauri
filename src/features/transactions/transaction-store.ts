@@ -24,6 +24,7 @@ export const useTransactionStore = create<TransactionFiltersState>((set) => ({
     kind: "all",
     source: "all",
     categoryId: "all",
+
     setMonth: (month) => set({ month }),
     setQuery: (query) => set({ query }),
     setKind: (kind) => set({ kind }),

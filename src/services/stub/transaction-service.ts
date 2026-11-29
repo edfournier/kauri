@@ -1,19 +1,6 @@
-import type { PlaidSyncResult, TransactionService } from "../../contexts/ServiceContext";
-import type {
-    FinanceTransaction,
-    NewTransaction,
-    TransactionCategory,
-    TransactionFilters,
-} from "../../domain/transactions";
-
-const categories: TransactionCategory[] = [
-    { id: "housing", name: "Housing", color: "#47715b" },
-    { id: "groceries", name: "Groceries", color: "#c28a48" },
-    { id: "utilities", name: "Utilities", color: "#7186a4" },
-    { id: "dining", name: "Dining out", color: "#c97862" },
-    { id: "transport", name: "Transportation", color: "#9a80b1" },
-    { id: "health", name: "Health", color: "#73a49b" },
-];
+import type { SyncResult, TransactionService } from "../../contexts/ServiceContext";
+import type { FinanceTransaction, NewTransaction, TransactionFilters } from "../../domain/transactions";
+import { categories } from "./budget-service";
 
 function exampleDate(day: number): string {
     const now = new Date();
@@ -54,7 +41,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 6840,
             kind: "expense",
             status: "posted",
-            categoryId: "dining",
+            categoryId: "discretionary",
             accountLabel: "Example card",
             source: "demo",
         },
@@ -65,7 +52,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 175000,
             kind: "expense",
             status: "posted",
-            categoryId: "housing",
+            categoryId: "rent",
             accountLabel: "Manual",
             source: "demo",
         },
@@ -99,7 +86,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 4320,
             kind: "expense",
             status: "posted",
-            categoryId: "transport",
+            categoryId: "gas",
             accountLabel: "Example card",
             source: "demo",
         },
@@ -111,7 +98,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 2819,
             kind: "expense",
             status: "posted",
-            categoryId: "health",
+            categoryId: "discretionary",
             accountLabel: "Example card",
             source: "demo",
         },
@@ -123,7 +110,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 575,
             kind: "expense",
             status: "pending",
-            categoryId: "dining",
+            categoryId: "discretionary",
             accountLabel: "Example card",
             source: "demo",
         },
@@ -151,9 +138,11 @@ export class StubTransactionService implements TransactionService {
             .sort((a, b) => b.date.localeCompare(a.date));
     }
 
-    async listCategories() {
+    async listTransactionsForYear(year: number) {
         await pause();
-        return categories;
+        return this.transactions
+            .filter((transaction) => transaction.date.startsWith(`${year}-`))
+            .sort((a, b) => b.date.localeCompare(a.date));
     }
 
     async createTransaction(input: NewTransaction) {
@@ -178,7 +167,7 @@ export class StubTransactionService implements TransactionService {
         return updated;
     }
 
-    async syncCreditCards(): Promise<PlaidSyncResult> {
+    async sync(): Promise<SyncResult> {
         await pause();
         return {
             added: 0,

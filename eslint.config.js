@@ -40,12 +40,6 @@ export default defineConfig(
         },
     },
     {
-        files: ["src/contexts/ServiceContext.tsx"],
-        rules: {
-            "react-refresh/only-export-components": "off",
-        },
-    },
-    {
         files: ["eslint.config.js"],
         extends: [js.configs.recommended],
         languageOptions: {
