@@ -1,22 +1,26 @@
 import type { BudgetService } from "../../contexts/ServiceContext";
-import type { BudgetCategory, BudgetCategoryUpdate, MonthlyBudget, NewBudgetCategory } from "../../domain/budgets";
+import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../../domain/budgets";
 
 export const categories: BudgetCategory[] = [
-    { id: "rent", name: "Rent", type: "expense" },
-    { id: "utilities", name: "Utilities", type: "expense" },
-    { id: "internet", name: "Internet", type: "expense" },
-    { id: "insurance", name: "Insurance", type: "expense" },
-    { id: "gas", name: "Gas", type: "expense" },
-    { id: "car-maintenance", name: "Car maintenance", type: "expense" },
-    { id: "groceries", name: "Groceries", type: "expense" },
-    { id: "discretionary", name: "Discretionary", type: "expense" },
-    { id: "expenses", name: "Expenses", type: "expense" },
-    { id: "income", name: "Income", type: "income" },
-    { id: "excess", name: "Excess", type: "excess" },
+    { id: "rent", name: "Rent" },
+    { id: "utilities", name: "Utilities" },
+    { id: "internet", name: "Internet" },
+    { id: "insurance", name: "Insurance" },
+    { id: "gas", name: "Gas" },
+    { id: "car-maintenance", name: "Car Maintenance" },
+    { id: "groceries", name: "Groceries" },
+    { id: "discretionary", name: "Discretionary" },
 ];
 
-const monthlyBudgets: MonthlyBudget[] = [];
+const plannedIncomeByMonth = new Map<string, number>();
+const categoryPlansByMonth = new Map<string, Record<string, number>>();
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
+
+function assertValidPlanAmount(amountCents: number) {
+    if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+        throw new Error("Planned amounts must be zero or greater.");
+    }
+}
 
 export class StubBudgetService implements BudgetService {
     async listCategories() {
@@ -46,11 +50,7 @@ export class StubBudgetService implements BudgetService {
             suffix += 1;
         }
 
-        const category: BudgetCategory = {
-            id,
-            name,
-            type: "expense",
-        };
+        const category: BudgetCategory = { id, name };
         categories.push(category);
         return { ...category };
     }
@@ -75,46 +75,41 @@ export class StubBudgetService implements BudgetService {
 
     async deleteCategory(categoryId: string): Promise<void> {
         await pause();
-        if (["income", "expenses", "excess"].includes(categoryId)) {
-            throw new Error("This category cannot be deleted.");
-        }
-
         const categoryIndex = categories.findIndex((category) => category.id === categoryId);
         if (categoryIndex < 0) {
             throw new Error("Category not found.");
         }
 
         categories.splice(categoryIndex, 1);
-        for (let index = monthlyBudgets.length - 1; index >= 0; index -= 1) {
-            if (monthlyBudgets[index].categoryId === categoryId) {
-                monthlyBudgets.splice(index, 1);
-            }
+        for (const categoryPlans of categoryPlansByMonth.values()) {
+            delete categoryPlans[categoryId];
         }
     }
 
-    async listBudgetsForMonth(month: string) {
+    async getMonthlyPlan(month: string): Promise<MonthlyPlan> {
         await pause();
-        return monthlyBudgets.filter((budget) => budget.month === month).map((budget) => ({ ...budget }));
+        return {
+            month,
+            incomeCents: plannedIncomeByMonth.get(month) ?? 0,
+            categoryCents: { ...categoryPlansByMonth.get(month) },
+        };
     }
 
-    async setMonthlyBudget(month: string, categoryId: string, amountCents: number) {
+    async setPlannedIncome(month: string, amountCents: number): Promise<void> {
         await pause();
-        const category = categories.find((item) => item.id === categoryId);
-        if (!category || category.id === "expenses" || category.type === "excess") {
-            throw new Error("This category does not accept a planned amount.");
-        }
-        if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
-            throw new Error("Planned amounts must be zero or greater.");
-        }
+        assertValidPlanAmount(amountCents);
+        plannedIncomeByMonth.set(month, amountCents);
+    }
 
-        const existing = monthlyBudgets.find((budget) => budget.month === month && budget.categoryId === categoryId);
-        if (existing) {
-            existing.amountCents = amountCents;
-            return { ...existing };
+    async setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void> {
+        await pause();
+        if (!categories.some((category) => category.id === categoryId)) {
+            throw new Error("Category not found.");
         }
+        assertValidPlanAmount(amountCents);
 
-        const budget = { month, categoryId, amountCents };
-        monthlyBudgets.push(budget);
-        return { ...budget };
+        const categoryPlans = categoryPlansByMonth.get(month) ?? {};
+        categoryPlans[categoryId] = amountCents;
+        categoryPlansByMonth.set(month, categoryPlans);
     }
 }

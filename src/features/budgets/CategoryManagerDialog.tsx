@@ -22,8 +22,6 @@ function CategoryEditorRow({ category, saving, onUpdate, onDelete }: CategoryEdi
     const [name, setName] = useState(category.name);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const changed = name.trim() !== category.name;
-    const isSummary = ["expenses", "income", "excess"].includes(category.id);
-    const canDelete = !isSummary;
 
     return (
         <li className="flex flex-wrap items-center gap-3 py-1.5">
@@ -31,7 +29,6 @@ function CategoryEditorRow({ category, saving, onUpdate, onDelete }: CategoryEdi
                 aria-label={`${category.name} category name`}
                 value={name}
                 maxLength={40}
-                disabled={isSummary}
                 onChange={(event) => setName(event.target.value)}
                 className="form-input min-w-40 flex-1"
             />
@@ -59,21 +56,19 @@ function CategoryEditorRow({ category, saving, onUpdate, onDelete }: CategoryEdi
                     <button
                         type="button"
                         disabled={saving || !changed || !name.trim()}
-                        onClick={() => onUpdate(category.id, { name: isSummary ? category.name : name.trim() })}
+                        onClick={() => onUpdate(category.id, { name: name.trim() })}
                         className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 disabled:opacity-40"
                     >
                         Save
                     </button>
-                    {canDelete && (
-                        <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => setConfirmDelete(true)}
-                            className="text-xs font-medium text-rose-700 hover:text-rose-900 disabled:opacity-50"
-                        >
-                            Delete
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setConfirmDelete(true)}
+                        className="text-xs font-medium text-rose-700 hover:text-rose-900 disabled:opacity-50"
+                    >
+                        Delete
+                    </button>
                 </div>
             )}
         </li>

@@ -6,11 +6,11 @@ export const budgetKeys = {
     month: (month: string) => ["budgets", "month", month] as const,
 };
 
-export function useMonthlyBudgets(month: string) {
+export function useMonthlyPlan(month: string) {
     const { budgets } = useServices();
     return useQuery({
         queryKey: budgetKeys.month(month),
-        queryFn: () => budgets.listBudgetsForMonth(month),
+        queryFn: () => budgets.getMonthlyPlan(month),
     });
 }
 
@@ -18,12 +18,19 @@ export function useBudgetMutations() {
     const { budgets } = useServices();
 
     const queryClient = useQueryClient();
+    const refreshMonth = (month: string) => queryClient.invalidateQueries({ queryKey: budgetKeys.month(month) });
 
-    const setMonthlyBudget = useMutation({
-        mutationFn: ({ month, categoryId, amountCents }: { month: string; categoryId: string; amountCents: number }) =>
-            budgets.setMonthlyBudget(month, categoryId, amountCents),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetKeys.all }),
+    const setPlannedIncome = useMutation({
+        mutationFn: ({ month, amountCents }: { month: string; amountCents: number }) =>
+            budgets.setPlannedIncome(month, amountCents),
+        onSuccess: (_, { month }) => refreshMonth(month),
     });
 
-    return { setMonthlyBudget };
+    const setCategoryPlan = useMutation({
+        mutationFn: ({ month, categoryId, amountCents }: { month: string; categoryId: string; amountCents: number }) =>
+            budgets.setCategoryPlan(month, categoryId, amountCents),
+        onSuccess: (_, { month }) => refreshMonth(month),
+    });
+
+    return { setPlannedIncome, setCategoryPlan };
 }

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { budgetKeys } from "./use-budgets";
 import { useServices } from "./use-services";
 import type { BudgetCategoryUpdate, NewBudgetCategory } from "../domain/budgets";
 
@@ -22,7 +23,7 @@ export function useCategoryMutations() {
     const refreshCategories = () =>
         Promise.all([
             queryClient.invalidateQueries({ queryKey: categoryKeys.all }),
-            queryClient.invalidateQueries({ queryKey: ["budgets"] }),
+            queryClient.invalidateQueries({ queryKey: budgetKeys.all }),
         ]);
 
     const create = useMutation({

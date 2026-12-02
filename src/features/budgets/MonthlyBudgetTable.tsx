@@ -1,27 +1,72 @@
-import type { BudgetLine } from "../../domain/budgets";
+import type { ReactNode } from "react";
+import type { BudgetSummary } from "../../domain/budgets";
+import { amountOverPlan, amountUnderPlan } from "../../domain/budgets";
 import { formatMoney } from "../../domain/transactions";
 import { BudgetPlanInput } from "./BudgetPlanInput";
 
 type MonthlyBudgetTableProps = {
-    lines: BudgetLine[];
+    summary: BudgetSummary;
     saving: boolean;
-    onPlanChange: (categoryId: string, amountCents: number) => void;
+    onIncomePlanChange: (amountCents: number) => void;
+    onCategoryPlanChange: (categoryId: string, amountCents: number) => void;
 };
 
-function formatActual(amountCents: number) {
+type BudgetRowProps = {
+    label: string;
+    plan: ReactNode;
+    actualCents: number;
+    differenceCents?: number;
+    isTotal?: boolean;
+};
+
+function formatAmount(amountCents: number) {
     return amountCents === 0 ? "—" : formatMoney(amountCents);
 }
 
-function getDifferenceColor(line: BudgetLine) {
-    if (line.type === "uncategorized") {
-        return "text-stone-700";
-    }
-    const differenceCents = line.plannedCents - line.actualCents;
-    const onTrack = line.type === "expense" ? differenceCents >= 0 : differenceCents <= 0;
-    return onTrack ? "text-emerald-800" : "text-rose-700";
+function differenceColor(differenceCents: number) {
+    return differenceCents >= 0 ? "text-emerald-800" : "text-rose-700";
 }
 
-export function MonthlyBudgetTable({ lines, saving, onPlanChange }: MonthlyBudgetTableProps) {
+function BudgetRow({ label, plan, actualCents, differenceCents, isTotal = false }: BudgetRowProps) {
+    const cellColor = isTotal ? "bg-stone-50" : "bg-white";
+
+    return (
+        <tr className={isTotal ? "" : "border-b border-stone-100"}>
+            <th
+                scope="row"
+                className={`px-5 py-3 text-left text-sm font-medium ${isTotal ? "text-stone-600" : ""} ${cellColor}`}
+            >
+                {label}
+            </th>
+            <td className={`px-3 py-2 text-right sm:px-5 ${cellColor}`}>{plan}</td>
+            <td className={`px-3 py-3 text-right text-sm tabular-nums text-stone-700 sm:px-5 ${cellColor}`}>
+                {formatAmount(actualCents)}
+            </td>
+            <td
+                className={`px-3 py-3 text-right text-sm tabular-nums sm:px-5 ${cellColor} ${differenceCents === undefined ? "text-stone-700" : differenceColor(differenceCents)}`}
+            >
+                {differenceCents === undefined ? "—" : formatAmount(differenceCents)}
+            </td>
+        </tr>
+    );
+}
+
+function PlanAmount({ amountCents }: { amountCents?: number }) {
+    return (
+        <span className="text-sm tabular-nums text-stone-700">
+            {amountCents === undefined ? "—" : formatMoney(amountCents)}
+        </span>
+    );
+}
+
+export function MonthlyBudgetTable({
+    summary,
+    saving,
+    onIncomePlanChange,
+    onCategoryPlanChange,
+}: MonthlyBudgetTableProps) {
+    const { income, categories, totals } = summary;
+
     return (
         <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white">
             <table className="w-full table-fixed border-collapse text-left">
@@ -42,48 +87,57 @@ export function MonthlyBudgetTable({ lines, saving, onPlanChange }: MonthlyBudge
                     </tr>
                 </thead>
                 <tbody>
-                    {lines.map((line) => {
-                        const isEditable = line.editable && line.type !== "uncategorized";
-                        const isSummary = ["expenses", "uncategorized", "excess"].includes(line.id);
-                        const isSummaryStart = line.id === "expenses";
-                        const rowColor = isSummary ? "bg-stone-100/70" : "bg-white";
-
-                        return (
-                            <tr
-                                key={line.id}
-                                className={`${isSummary ? "" : "border-b border-stone-100"} ${isSummaryStart ? "border-t-2 border-stone-300" : ""}`}
-                            >
-                                <th scope="row" className={`px-5 py-3 text-left text-sm font-medium ${rowColor}`}>
-                                    {line.name}
-                                </th>
-                                <td className={`border-l border-stone-100 px-3 py-2 text-right sm:px-5 ${rowColor}`}>
-                                    {isEditable ? (
-                                        <BudgetPlanInput
-                                            categoryId={line.id}
-                                            categoryName={line.name}
-                                            amountCents={line.plannedCents}
-                                            disabled={saving}
-                                            onSave={onPlanChange}
-                                        />
-                                    ) : (
-                                        <span className="text-sm tabular-nums text-stone-700">
-                                            {line.type === "uncategorized" ? "—" : formatMoney(line.plannedCents)}
-                                        </span>
-                                    )}
-                                </td>
-                                <td
-                                    className={`border-l border-stone-50 px-3 py-3 text-right text-sm tabular-nums text-stone-700 sm:px-5 ${rowColor}`}
-                                >
-                                    {formatActual(line.actualCents)}
-                                </td>
-                                <td
-                                    className={`border-l border-stone-50 px-3 py-3 text-right text-sm tabular-nums sm:px-5 ${rowColor} ${getDifferenceColor(line)}`}
-                                >
-                                    {formatActual(line.plannedCents - line.actualCents)}
-                                </td>
-                            </tr>
-                        );
-                    })}
+                    <BudgetRow
+                        label="Income"
+                        plan={
+                            <BudgetPlanInput
+                                label="Income"
+                                amountCents={income.plannedCents}
+                                disabled={saving}
+                                onSave={onIncomePlanChange}
+                            />
+                        }
+                        actualCents={income.actualCents}
+                        differenceCents={amountOverPlan(income)}
+                    />
+                    {categories.map((line) => (
+                        <BudgetRow
+                            key={line.category.id}
+                            label={line.category.name}
+                            plan={
+                                <BudgetPlanInput
+                                    label={line.category.name}
+                                    amountCents={line.plannedCents}
+                                    disabled={saving}
+                                    onSave={(amountCents) => onCategoryPlanChange(line.category.id, amountCents)}
+                                />
+                            }
+                            actualCents={line.actualCents}
+                            differenceCents={amountUnderPlan(line)}
+                        />
+                    ))}
+                </tbody>
+                <tbody className="border-t border-stone-300">
+                    <BudgetRow
+                        isTotal
+                        label="Expenses"
+                        plan={<PlanAmount amountCents={totals.expenses.plannedCents} />}
+                        actualCents={totals.expenses.actualCents}
+                        differenceCents={amountUnderPlan(totals.expenses)}
+                    />
+                    <BudgetRow
+                        isTotal
+                        label="Uncategorized"
+                        plan={<PlanAmount />}
+                        actualCents={totals.uncategorizedCents}
+                    />
+                    <BudgetRow
+                        isTotal
+                        label="Excess"
+                        plan={<PlanAmount amountCents={totals.excess.plannedCents} />}
+                        actualCents={totals.excess.actualCents}
+                        differenceCents={amountOverPlan(totals.excess)}
+                    />
                 </tbody>
             </table>
         </div>

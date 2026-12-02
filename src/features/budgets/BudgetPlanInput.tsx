@@ -1,12 +1,11 @@
 type BudgetPlanInputProps = {
-    categoryId: string;
-    categoryName: string;
+    label: string;
     amountCents: number;
     disabled: boolean;
-    onSave: (categoryId: string, amountCents: number) => void;
+    onSave: (amountCents: number) => void;
 };
 
-export function BudgetPlanInput({ categoryId, categoryName, amountCents, disabled, onSave }: BudgetPlanInputProps) {
+export function BudgetPlanInput({ label, amountCents, disabled, onSave }: BudgetPlanInputProps) {
     const defaultValue = amountCents > 0 ? (amountCents / 100).toFixed(2) : "";
 
     return (
@@ -18,8 +17,8 @@ export function BudgetPlanInput({ categoryId, categoryName, amountCents, disable
                 $
             </span>
             <input
-                key={`${categoryId}-${amountCents}`}
-                aria-label={`Planned amount for ${categoryName}`}
+                key={amountCents}
+                aria-label={`Planned amount for ${label}`}
                 className="form-input w-full pl-7 text-right tabular-nums"
                 type="number"
                 min="0"
@@ -37,7 +36,7 @@ export function BudgetPlanInput({ categoryId, categoryName, amountCents, disable
 
                     const nextAmountCents = Math.round(dollars * 100);
                     if (nextAmountCents !== amountCents) {
-                        onSave(categoryId, nextAmountCents);
+                        onSave(nextAmountCents);
                     }
                 }}
             />

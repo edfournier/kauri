@@ -43,10 +43,6 @@ export function TransactionTable({
         );
     }
 
-    const expenseCategories = categories.filter(
-        (category) => category.type === "expense" && category.id !== "expenses",
-    );
-
     return (
         <section className="relative rounded-2xl border border-stone-200 bg-white">
             <div className="hidden grid-cols-[minmax(200px,1.5fr)_minmax(130px,1fr)_125px_130px] gap-4 border-b border-stone-100 px-5 py-3 text-[10px] font-semibold tracking-[0.14em] text-stone-400 uppercase md:grid">
@@ -57,7 +53,6 @@ export function TransactionTable({
             </div>
             <div className="divide-y divide-stone-100">
                 {transactions.map((transaction) => {
-                    const incomeCategory = categories.find((category) => category.type === "income");
                     return (
                         <div
                             key={transaction.id}
@@ -67,11 +62,11 @@ export function TransactionTable({
                             <div className="pl-12 text-xs text-stone-600 md:pl-0">
                                 {transaction.kind === "income" ? (
                                     <span className="flex h-8 w-36 items-center rounded-full border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700">
-                                        {incomeCategory?.name ?? "Income"}
+                                        Income
                                     </span>
                                 ) : (
                                     <CategorySelect
-                                        categories={expenseCategories}
+                                        categories={categories}
                                         value={transaction.categoryId}
                                         transactionDescription={transaction.description}
                                         disabled={savingCategoryId === transaction.id}

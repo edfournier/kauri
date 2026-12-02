@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Toast } from "../../components/ui/Toast";
 import type { NewTransaction, TransactionFilters } from "../../domain/transactions";
 import { useCategories } from "../../hooks/use-categories";
@@ -49,12 +49,8 @@ export function TransactionsPage() {
     };
 
     const transactions = useTransactions(filters);
-    const categories = useCategories();
-
-    const expenseCategories = useMemo(
-        () => (categories.data ?? []).filter((category) => category.type === "expense" && category.id !== "expenses"),
-        [categories.data],
-    );
+    const categoriesQuery = useCategories();
+    const categories = categoriesQuery.data ?? [];
 
     const mutations = useTransactionMutations();
 
@@ -75,7 +71,7 @@ export function TransactionsPage() {
 
     const error =
         transactions.error ??
-        categories.error ??
+        categoriesQuery.error ??
         mutations.create.error ??
         mutations.updateCategory.error ??
         mutations.syncCreditCards.error;
@@ -155,7 +151,7 @@ export function TransactionsPage() {
                             value={categoryId}
                             options={[
                                 { value: "all", label: "All categories" },
-                                ...expenseCategories.map((category) => ({ value: category.id, label: category.name })),
+                                ...categories.map((category) => ({ value: category.id, label: category.name })),
                             ]}
                             ariaLabel="Filter transactions by category"
                             noTopMargin
@@ -180,7 +176,7 @@ export function TransactionsPage() {
             ) : (
                 <TransactionTable
                     transactions={transactions.data ?? []}
-                    categories={expenseCategories}
+                    categories={categories}
                     savingCategoryId={
                         mutations.updateCategory.isPending
                             ? mutations.updateCategory.variables?.transactionId
@@ -198,7 +194,7 @@ export function TransactionsPage() {
 
             {dialogOpen && (
                 <TransactionDialog
-                    categories={expenseCategories}
+                    categories={categories}
                     onClose={() => setDialogOpen(false)}
                     onSave={addTransaction}
                 />

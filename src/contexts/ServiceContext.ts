@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { BudgetCategory, BudgetCategoryUpdate, MonthlyBudget, NewBudgetCategory } from "../domain/budgets";
+import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../domain/budgets";
 import type { FinanceTransaction, NewTransaction, TransactionFilters } from "../domain/transactions";
 
 export interface Services {
@@ -25,8 +25,9 @@ export interface BudgetService {
     createCategory(category: NewBudgetCategory): Promise<BudgetCategory>;
     updateCategory(categoryId: string, changes: BudgetCategoryUpdate): Promise<BudgetCategory>;
     deleteCategory(categoryId: string): Promise<void>;
-    listBudgetsForMonth(month: string): Promise<MonthlyBudget[]>;
-    setMonthlyBudget(month: string, categoryId: string, amountCents: number): Promise<MonthlyBudget>;
+    getMonthlyPlan(month: string): Promise<MonthlyPlan>;
+    setPlannedIncome(month: string, amountCents: number): Promise<void>;
+    setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void>;
 }
 
 export const ServiceContext = createContext<Services | null>(null);

@@ -3,10 +3,10 @@ import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { FilterPanel } from "../../components/ui/FilterPanel";
 import { Toast } from "../../components/ui/Toast";
 import type { BudgetCategoryUpdate } from "../../domain/budgets";
-import { calculateBudgetSummary } from "../../domain/budgets";
+import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budgets";
 import { currentMonth } from "../../domain/transactions";
 import { useCategories, useCategoryMutations } from "../../hooks/use-categories";
-import { useBudgetMutations, useMonthlyBudgets } from "../../hooks/use-budgets";
+import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budgets";
 import { useTransactions } from "../../hooks/use-transactions";
 import { MonthlyBudgetTable } from "./MonthlyBudgetTable";
 import { CategoryDialog } from "./CategoryDialog";
@@ -19,19 +19,27 @@ export function BudgetPage() {
     const [toast, setToast] = useState("");
 
     const categories = useCategories();
-    const monthlyBudgets = useMonthlyBudgets(month);
+    const monthlyPlan = useMonthlyPlan(month);
     const transactions = useTransactions({ month, query: "", kind: "all", source: "all", categoryId: "all" });
-
     const budgetMutations = useBudgetMutations();
     const categoryMutations = useCategoryMutations();
 
     const monthlySummary = useMemo(
-        () => calculateBudgetSummary(categories.data ?? [], monthlyBudgets.data ?? [], transactions.data ?? []),
-        [categories.data, monthlyBudgets.data, transactions.data],
+        () =>
+            calculateBudgetSummary(
+                categories.data ?? [],
+                monthlyPlan.data ?? emptyMonthlyPlan(month),
+                transactions.data ?? [],
+            ),
+        [categories.data, monthlyPlan.data, month, transactions.data],
     );
 
-    function savePlan(categoryId: string, amountCents: number) {
-        budgetMutations.setMonthlyBudget.mutate({ month, categoryId, amountCents });
+    function saveIncomePlan(amountCents: number) {
+        budgetMutations.setPlannedIncome.mutate({ month, amountCents });
+    }
+
+    function saveCategoryPlan(categoryId: string, amountCents: number) {
+        budgetMutations.setCategoryPlan.mutate({ month, categoryId, amountCents });
     }
 
     function addCategory(name: string) {
@@ -62,14 +70,15 @@ export function BudgetPage() {
 
     const error =
         categories.error ??
-        monthlyBudgets.error ??
+        monthlyPlan.error ??
         transactions.error ??
         categoryMutations.create.error ??
         categoryMutations.update.error ??
         categoryMutations.remove.error ??
-        budgetMutations.setMonthlyBudget.error;
+        budgetMutations.setPlannedIncome.error ??
+        budgetMutations.setCategoryPlan.error;
 
-    const isLoading = categories.isPending || monthlyBudgets.isPending || transactions.isPending;
+    const isLoading = categories.isPending || monthlyPlan.isPending || transactions.isPending;
 
     return (
         <main className="min-h-screen w-full px-3 py-5 text-stone-900 sm:px-5 lg:px-6 lg:py-8">
@@ -125,9 +134,10 @@ export function BudgetPage() {
                 </div>
             ) : (
                 <MonthlyBudgetTable
-                    lines={monthlySummary.lines}
-                    saving={budgetMutations.setMonthlyBudget.isPending}
-                    onPlanChange={savePlan}
+                    summary={monthlySummary}
+                    saving={budgetMutations.setPlannedIncome.isPending || budgetMutations.setCategoryPlan.isPending}
+                    onIncomePlanChange={saveIncomePlan}
+                    onCategoryPlanChange={saveCategoryPlan}
                 />
             )}
 
