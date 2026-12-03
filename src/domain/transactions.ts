@@ -1,20 +1,4 @@
-export type TransactionKind = "expense" | "income" | "refund";
-export type TransactionStatus = "posted" | "pending";
-export type TransactionSource = "manual" | "plaid" | "demo";
-
-export type FinanceTransaction = {
-    id: string;
-    date: string;
-    description: string;
-    merchant?: string;
-    amountCents: number;
-    kind: TransactionKind;
-    status: TransactionStatus;
-    categoryId?: string;
-    categoryHint?: string;
-    accountLabel: string;
-    source: TransactionSource;
-};
+import type { TransactionKind, TransactionSource } from "../gen/bindings";
 
 export type TransactionFilters = {
     month: string;
@@ -24,13 +8,16 @@ export type TransactionFilters = {
     categoryId: string;
 };
 
-export type NewTransaction = Omit<FinanceTransaction, "id" | "source">;
-
 export function formatMoney(cents: number): string {
     return new Intl.NumberFormat("en-US", {
         style: "currency",
         currency: "USD",
     }).format(cents / 100);
+}
+
+export function today(): string {
+    const now = new Date();
+    return `${currentMonth()}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 export function currentMonth(): string {

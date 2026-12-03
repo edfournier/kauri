@@ -1,0 +1,31 @@
+mod budget;
+mod transactions;
+
+pub use budget::{BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory};
+pub use transactions::{
+    FinanceTransaction, NewTransaction, SyncResult, TransactionKind, TransactionQuery,
+    TransactionSource, TransactionStatus,
+};
+
+pub const MAX_SAFE_CENTS: i64 = 9_007_199_254_740_991;
+
+macro_rules! text_enum {
+    ($type:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+        impl $type {
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+
+            pub fn parse(value: &str) -> Option<Self> {
+                match value {
+                    $($text => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use text_enum;

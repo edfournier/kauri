@@ -1,12 +1,73 @@
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {name}! Greetings from Rust.")
+mod commands;
+mod error;
+mod models;
+mod service;
+mod store;
+
+pub use error::{AppError, AppResult};
+pub use models::*;
+pub use service::{BudgetService, TransactionService};
+pub use store::{SqliteStore, Store};
+
+use std::sync::Arc;
+
+use tauri::Manager;
+use tauri_specta::{collect_commands, Builder};
+
+pub type AppBudgetService = BudgetService<SqliteStore>;
+pub type AppTransactionService = TransactionService<SqliteStore>;
+
+const BINDINGS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/gen/bindings.ts");
+const DATABASE_FILE: &str = "kauri.db";
+
+fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::list_categories,
+            commands::create_category,
+            commands::update_category,
+            commands::delete_category,
+            commands::get_monthly_plan,
+            commands::set_planned_income,
+            commands::set_category_plan,
+            commands::list_transactions,
+            commands::list_transactions_for_year,
+            commands::create_transaction,
+            commands::update_transaction_category,
+            commands::sync_transactions,
+        ])
+        .dangerously_cast_bigints_to_number()
+        .disable_serde_phases()
+}
+
+pub fn export_bindings() -> Result<(), String> {
+    specta_builder()
+        .export(specta_typescript::Typescript::default(), BINDINGS_PATH)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let builder = specta_builder();
+
+    #[cfg(debug_assertions)]
+    export_bindings().expect("failed to export TypeScript bindings");
+
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app);
+
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+
+            let store = Arc::new(tauri::async_runtime::block_on(SqliteStore::open(
+                &data_dir.join(DATABASE_FILE),
+            ))?);
+            app.manage(BudgetService::new(store.clone()));
+            app.manage(TransactionService::new(store));
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running Kauri");
 }

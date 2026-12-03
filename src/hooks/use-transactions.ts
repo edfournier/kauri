@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FinanceTransaction, NewTransaction, TransactionFilters } from "../domain/transactions";
+import type { FinanceTransaction, NewTransaction } from "../gen/bindings";
+import type { TransactionFilters } from "../domain/transactions";
 import { useServices } from "./use-services";
 
 export const transactionKeys = {

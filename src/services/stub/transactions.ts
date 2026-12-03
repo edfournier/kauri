@@ -1,6 +1,7 @@
-import type { SyncResult, TransactionService } from "../../contexts/ServiceContext";
-import type { FinanceTransaction, NewTransaction, TransactionFilters } from "../../domain/transactions";
-import { categories } from "./budget-service";
+import type { TransactionService } from "../../contexts/ServiceContext";
+import type { FinanceTransaction, NewTransaction, SyncResult } from "../../gen/bindings";
+import type { TransactionFilters } from "../../domain/transactions";
+import { categories } from "./budget";
 
 function exampleDate(day: number): string {
     const now = new Date();
@@ -160,7 +161,7 @@ export class StubTransactionService implements TransactionService {
         await pause();
         const index = this.transactions.findIndex((transaction) => transaction.id === transactionId);
         if (index < 0) {
-            throw new Error("Transaction not found.");
+            throw new Error("Transaction not found");
         }
         const updated = { ...this.transactions[index], categoryId };
         this.transactions = this.transactions.map((transaction, i) => (i === index ? updated : transaction));
@@ -171,7 +172,7 @@ export class StubTransactionService implements TransactionService {
         await pause();
         return {
             added: 0,
-            message: "No new card transactions found.",
+            message: "No new card transactions found",
         };
     }
 }

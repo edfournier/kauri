@@ -1,5 +1,5 @@
 import type { BudgetService } from "../../contexts/ServiceContext";
-import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../../domain/budgets";
+import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../../gen/bindings";
 
 export const categories: BudgetCategory[] = [
     { id: "rent", name: "Rent" },

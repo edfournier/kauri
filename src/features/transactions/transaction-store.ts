@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { currentMonth } from "../../domain/transactions";
-import type { TransactionKind, TransactionSource } from "../../domain/transactions";
+import type { TransactionKind, TransactionSource } from "../../gen/bindings";
 
 type KindFilter = TransactionKind | "all";
 type SourceFilter = TransactionSource | "all";

@@ -1,23 +1,4 @@
-﻿import type { FinanceTransaction } from "./transactions";
-
-export type BudgetCategory = {
-    id: string;
-    name: string;
-};
-
-export type NewBudgetCategory = {
-    name: string;
-};
-
-export type BudgetCategoryUpdate = {
-    name: string;
-};
-
-export type MonthlyPlan = {
-    month: string;
-    incomeCents: number;
-    categoryCents: Record<string, number>;
-};
+import type { BudgetCategory, FinanceTransaction, MonthlyPlan } from "../gen/bindings";
 
 export type PlanLine = {
     plannedCents: number;

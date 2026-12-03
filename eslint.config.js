@@ -13,7 +13,7 @@ const tsParserOptions = {
 
 export default defineConfig(
     {
-        ignores: ["dist/**", "src-tauri/target/**", "node_modules/**"],
+        ignores: ["dist/**", "src/gen/**", "src-tauri/target/**", "node_modules/**"],
     },
     {
         files: tsFiles,

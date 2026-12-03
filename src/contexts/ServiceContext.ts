@@ -1,16 +1,19 @@
 import { createContext } from "react";
-import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../domain/budgets";
-import type { FinanceTransaction, NewTransaction, TransactionFilters } from "../domain/transactions";
+import type {
+    BudgetCategory,
+    BudgetCategoryUpdate,
+    FinanceTransaction,
+    MonthlyPlan,
+    NewBudgetCategory,
+    NewTransaction,
+    SyncResult,
+} from "../gen/bindings";
+import type { TransactionFilters } from "../domain/transactions";
 
 export interface Services {
     transactions: TransactionService;
     budgets: BudgetService;
 }
-
-export type SyncResult = {
-    added: number;
-    message: string;
-};
 
 export interface TransactionService {
     listTransactions(filters: TransactionFilters): Promise<FinanceTransaction[]>;

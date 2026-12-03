@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BudgetCategory, BudgetCategoryUpdate } from "../../domain/budgets";
+import type { BudgetCategory, BudgetCategoryUpdate } from "../../gen/bindings";
 import { Modal } from "../../components/ui/Modal";
 
 type CategoryManagerDialogProps = {

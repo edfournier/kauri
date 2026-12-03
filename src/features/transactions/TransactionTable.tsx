@@ -1,5 +1,4 @@
-import type { BudgetCategory } from "../../domain/budgets";
-import type { FinanceTransaction } from "../../domain/transactions";
+import type { BudgetCategory, FinanceTransaction } from "../../gen/bindings";
 import { formatMoney } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
@@ -67,7 +66,7 @@ export function TransactionTable({
                                 ) : (
                                     <CategorySelect
                                         categories={categories}
-                                        value={transaction.categoryId}
+                                        value={transaction.categoryId ?? undefined}
                                         transactionDescription={transaction.description}
                                         disabled={savingCategoryId === transaction.id}
                                         onChange={(categoryId) => onCategoryChange(transaction.id, categoryId)}

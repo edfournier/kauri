@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CalendarDays, ReceiptText } from "lucide-react";
 import { Brand } from "./components/ui/Brand";
-import { BudgetPage } from "./features/budgets/BudgetPage";
+import { BudgetPage } from "./features/budget/BudgetPage";
 import { TransactionsPage } from "./features/transactions/TransactionsPage";
 
 function App() {

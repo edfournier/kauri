@@ -2,11 +2,11 @@ import { useMemo, useState } from "react";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { FilterPanel } from "../../components/ui/FilterPanel";
 import { Toast } from "../../components/ui/Toast";
-import type { BudgetCategoryUpdate } from "../../domain/budgets";
-import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budgets";
+import type { BudgetCategoryUpdate } from "../../gen/bindings";
+import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budget";
 import { currentMonth } from "../../domain/transactions";
 import { useCategories, useCategoryMutations } from "../../hooks/use-categories";
-import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budgets";
+import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budget";
 import { useTransactions } from "../../hooks/use-transactions";
 import { MonthlyBudgetTable } from "./MonthlyBudgetTable";
 import { CategoryDialog } from "./CategoryDialog";
@@ -46,25 +46,21 @@ export function BudgetPage() {
         categoryMutations.create.mutate(
             { name },
             {
-                onSuccess: (category) => {
+                onSuccess: () => {
                     setCategoryDialogOpen(false);
-                    setToast(`${category.name} category added.`);
+                    setToast("Category added");
                 },
             },
         );
     }
 
     function updateCategory(categoryId: string, changes: BudgetCategoryUpdate) {
-        categoryMutations.update.mutate(
-            { categoryId, changes },
-            { onSuccess: (category) => setToast(`${category.name} updated.`) },
-        );
+        categoryMutations.update.mutate({ categoryId, changes }, { onSuccess: () => setToast("Category updated") });
     }
 
     function deleteCategory(categoryId: string) {
-        const category = categories.data?.find((item) => item.id === categoryId);
         categoryMutations.remove.mutate(categoryId, {
-            onSuccess: () => setToast(`${category?.name ?? "Category"} deleted.`),
+            onSuccess: () => setToast("Category deleted"),
         });
     }
 

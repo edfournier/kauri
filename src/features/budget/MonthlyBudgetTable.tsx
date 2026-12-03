@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { BudgetSummary } from "../../domain/budgets";
-import { amountOverPlan, amountUnderPlan } from "../../domain/budgets";
+import type { BudgetSummary } from "../../domain/budget";
+import { amountOverPlan, amountUnderPlan } from "../../domain/budget";
 import { formatMoney } from "../../domain/transactions";
 import { BudgetPlanInput } from "./BudgetPlanInput";
 

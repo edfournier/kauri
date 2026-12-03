@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { BudgetCategory } from "../../domain/budgets";
+import type { BudgetCategory } from "../../gen/bindings";
 import { DropdownPopover } from "../../components/ui/DropdownPopover";
 import { ChevronDown } from "lucide-react";
 

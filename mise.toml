@@ -20,3 +20,12 @@ run = ["npm run lint", "npm run format:check"]
 description = "Start the Tauri desktop app"
 depends = ["install"]
 run = "npm run tauri dev"
+
+[tasks.bindings]
+description = "Regenerate TypeScript bindings from Rust"
+run = "cargo run --manifest-path src-tauri/Cargo.toml --bin export_bindings"
+
+[tasks.format]
+description = "Format frontend (Prettier) and Rust (rustfmt) code"
+depends = ["install"]
+run = ["npm run format", "cargo fmt --manifest-path src-tauri/Cargo.toml"]

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
-import type { BudgetCategory } from "../../domain/budgets";
-import type { NewTransaction, TransactionKind } from "../../domain/transactions";
+import type { BudgetCategory, NewTransaction, TransactionKind } from "../../gen/bindings";
+import { today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
@@ -18,7 +18,7 @@ type TransactionDialogProps = {
 export function TransactionDialog({ categories, onClose, onSave }: TransactionDialogProps) {
     const [kind, setKind] = useState<TransactionKind>("expense");
     const [description, setDescription] = useState("");
-    const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [date, setDate] = useState(today);
     const [amount, setAmount] = useState("");
 
     const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");

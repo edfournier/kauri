@@ -1,4 +1,4 @@
-import type { FinanceTransaction } from "../../domain/transactions";
+import type { FinanceTransaction } from "../../gen/bindings";
 import { ArrowDownLeft, ArrowUpRight, Undo2 } from "lucide-react";
 
 type TransactionIdentityProps = {

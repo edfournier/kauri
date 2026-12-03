@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Toast } from "../../components/ui/Toast";
-import type { NewTransaction, TransactionFilters } from "../../domain/transactions";
+import type { NewTransaction } from "../../gen/bindings";
+import type { TransactionFilters } from "../../domain/transactions";
 import { useCategories } from "../../hooks/use-categories";
 import { useTransactionMutations, useTransactions } from "../../hooks/use-transactions";
 import { useTransactionStore } from "./transaction-store";
@@ -58,7 +59,7 @@ export function TransactionsPage() {
         mutations.create.mutate(transaction, {
             onSuccess: () => {
                 setDialogOpen(false);
-                setToast("Transaction added.");
+                setToast("Transaction added");
             },
         });
     }
