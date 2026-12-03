@@ -5,10 +5,11 @@ use crate::error::{AppError, AppResult};
 use crate::models::{
     BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory, MAX_SAFE_CENTS,
 };
-use crate::store::Store;
+use crate::store::{CategoryStore, PlanStore};
 
-pub struct BudgetService<S: Store> {
-    store: Arc<S>,
+pub struct BudgetService {
+    categories: Arc<dyn CategoryStore>,
+    plans: Arc<dyn PlanStore>,
 }
 
 fn validated_name(name: &str) -> AppResult<&str> {
@@ -44,25 +45,25 @@ fn slug(name: &str) -> String {
     }
 }
 
-impl<S: Store> BudgetService<S> {
-    pub fn new(store: Arc<S>) -> Self {
-        Self { store }
+impl BudgetService {
+    pub fn new(categories: Arc<dyn CategoryStore>, plans: Arc<dyn PlanStore>) -> Self {
+        Self { categories, plans }
     }
 
     pub async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>> {
-        self.store.list_categories().await
+        self.categories.list_categories().await
     }
 
     pub async fn create_category(&self, input: &NewBudgetCategory) -> AppResult<BudgetCategory> {
         let name = validated_name(&input.name)?;
-        if self.store.find_category_by_name(name).await?.is_some() {
+        if self.categories.find_category_by_name(name).await?.is_some() {
             return Err(AppError::new("That category already exists."));
         }
 
         let base_id = slug(name);
         let mut id = base_id.clone();
         let mut suffix = 2;
-        while self.store.find_category(&id).await?.is_some() {
+        while self.categories.find_category(&id).await?.is_some() {
             id = format!("{base_id}-{suffix}");
             suffix += 1;
         }
@@ -72,7 +73,7 @@ impl<S: Store> BudgetService<S> {
             name: name.to_string(),
         };
 
-        self.store.insert_category(&category).await?;
+        self.categories.insert_category(&category).await?;
         Ok(category)
     }
 
@@ -81,18 +82,18 @@ impl<S: Store> BudgetService<S> {
         category_id: &str,
         changes: &BudgetCategoryUpdate,
     ) -> AppResult<BudgetCategory> {
-        if self.store.find_category(category_id).await?.is_none() {
+        if self.categories.find_category(category_id).await?.is_none() {
             return Err(AppError::new("Category not found."));
         }
 
         let name = validated_name(&changes.name)?;
-        if let Some(existing) = self.store.find_category_by_name(name).await? {
+        if let Some(existing) = self.categories.find_category_by_name(name).await? {
             if existing.id != category_id {
                 return Err(AppError::new("That category name is already in use."));
             }
         }
 
-        self.store.rename_category(category_id, name).await?;
+        self.categories.rename_category(category_id, name).await?;
 
         Ok(BudgetCategory {
             id: category_id.to_string(),
@@ -101,7 +102,7 @@ impl<S: Store> BudgetService<S> {
     }
 
     pub async fn delete_category(&self, category_id: &str) -> AppResult<()> {
-        if !self.store.delete_category(category_id).await? {
+        if !self.categories.delete_category(category_id).await? {
             return Err(AppError::new("Category not found."));
         }
         Ok(())
@@ -109,13 +110,13 @@ impl<S: Store> BudgetService<S> {
 
     pub async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan> {
         validated_month(month)?;
-        self.store.get_monthly_plan(month).await
+        self.plans.get_monthly_plan(month).await
     }
 
     pub async fn set_planned_income(&self, month: &str, amount_cents: i64) -> AppResult<()> {
         validated_month(month)?;
         let amount_cents = validated_plan_amount(amount_cents)?;
-        self.store.set_income_plan(month, amount_cents).await
+        self.plans.set_income_plan(month, amount_cents).await
     }
 
     pub async fn set_category_plan(
@@ -126,12 +127,12 @@ impl<S: Store> BudgetService<S> {
     ) -> AppResult<()> {
         validated_month(month)?;
 
-        if self.store.find_category(category_id).await?.is_none() {
+        if self.categories.find_category(category_id).await?.is_none() {
             return Err(AppError::new("Category not found."));
         }
 
         let amount_cents = validated_plan_amount(amount_cents)?;
-        self.store
+        self.plans
             .set_category_plan(month, category_id, amount_cents)
             .await
     }
@@ -142,8 +143,9 @@ mod tests {
     use super::*;
     use crate::store::SqliteStore;
 
-    async fn service() -> BudgetService<SqliteStore> {
-        BudgetService::new(Arc::new(SqliteStore::open_in_memory().await.unwrap()))
+    async fn service() -> BudgetService {
+        let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        BudgetService::new(store.clone(), store)
     }
 
     fn new_category(name: &str) -> NewBudgetCategory {

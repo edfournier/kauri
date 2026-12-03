@@ -8,15 +8,22 @@ use crate::models::{
     FinanceTransaction, NewTransaction, SyncResult, TransactionQuery, TransactionSource,
     MAX_SAFE_CENTS,
 };
-use crate::store::Store;
+use crate::store::{CategoryStore, TransactionStore};
 
-pub struct TransactionService<S: Store> {
-    store: Arc<S>,
+pub struct TransactionService {
+    transactions: Arc<dyn TransactionStore>,
+    categories: Arc<dyn CategoryStore>,
 }
 
-impl<S: Store> TransactionService<S> {
-    pub fn new(store: Arc<S>) -> Self {
-        Self { store }
+impl TransactionService {
+    pub fn new(
+        transactions: Arc<dyn TransactionStore>,
+        categories: Arc<dyn CategoryStore>,
+    ) -> Self {
+        Self {
+            transactions,
+            categories,
+        }
     }
 
     pub async fn list_transactions(
@@ -24,14 +31,14 @@ impl<S: Store> TransactionService<S> {
         query: &TransactionQuery,
     ) -> AppResult<Vec<FinanceTransaction>> {
         validated_month(&query.month)?;
-        self.store.list_transactions(query).await
+        self.transactions.list_transactions(query).await
     }
 
     pub async fn list_transactions_for_year(
         &self,
         year: i32,
     ) -> AppResult<Vec<FinanceTransaction>> {
-        self.store.list_transactions_for_year(year).await
+        self.transactions.list_transactions_for_year(year).await
     }
 
     pub async fn create_transaction(&self, input: NewTransaction) -> AppResult<FinanceTransaction> {
@@ -52,7 +59,7 @@ impl<S: Store> TransactionService<S> {
         }
 
         if let Some(category_id) = &input.category_id {
-            if self.store.find_category(category_id).await?.is_none() {
+            if self.categories.find_category(category_id).await?.is_none() {
                 return Err(AppError::new("Category not found."));
             }
         }
@@ -71,7 +78,7 @@ impl<S: Store> TransactionService<S> {
             source: TransactionSource::Manual,
         };
 
-        self.store.insert_transaction(&transaction).await?;
+        self.transactions.insert_transaction(&transaction).await?;
         Ok(transaction)
     }
 
@@ -81,12 +88,12 @@ impl<S: Store> TransactionService<S> {
         category_id: Option<&str>,
     ) -> AppResult<FinanceTransaction> {
         if let Some(category_id) = category_id {
-            if self.store.find_category(category_id).await?.is_none() {
+            if self.categories.find_category(category_id).await?.is_none() {
                 return Err(AppError::new("Category not found."));
             }
         }
 
-        self.store
+        self.transactions
             .set_transaction_category(transaction_id, category_id)
             .await?
             .ok_or_else(|| AppError::new("Transaction not found."))
@@ -106,9 +113,9 @@ mod tests {
     use crate::models::{BudgetCategory, TransactionKind, TransactionStatus};
     use crate::store::SqliteStore;
 
-    async fn setup() -> (Arc<SqliteStore>, TransactionService<SqliteStore>) {
+    async fn setup() -> (Arc<SqliteStore>, TransactionService) {
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        (store.clone(), TransactionService::new(store))
+        (store.clone(), TransactionService::new(store.clone(), store))
     }
 
     async fn add_category(store: &SqliteStore, id: &str) {

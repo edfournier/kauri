@@ -1,5 +1,10 @@
+use async_trait::async_trait;
+
+use super::SqliteStore;
+use crate::store::TransactionStore;
 use crate::{
-    AppError, AppResult, FinanceTransaction, TransactionKind, TransactionSource, TransactionStatus,
+    AppError, AppResult, FinanceTransaction, TransactionKind, TransactionQuery, TransactionSource,
+    TransactionStatus,
 };
 
 macro_rules! columns {
@@ -8,7 +13,7 @@ macro_rules! columns {
     };
 }
 
-pub(super) const LIST_MONTH_SQL: &str = concat!(
+const LIST_MONTH_SQL: &str = concat!(
     "SELECT ",
     columns!(),
     " FROM transactions t
@@ -23,7 +28,7 @@ pub(super) const LIST_MONTH_SQL: &str = concat!(
       ORDER BY t.date DESC, t.rowid DESC"
 );
 
-pub(super) const LIST_YEAR_SQL: &str = concat!(
+const LIST_YEAR_SQL: &str = concat!(
     "SELECT ",
     columns!(),
     " FROM transactions t
@@ -31,13 +36,13 @@ pub(super) const LIST_YEAR_SQL: &str = concat!(
       ORDER BY t.date DESC, t.rowid DESC"
 );
 
-pub(super) const GET_SQL: &str = concat!(
+const GET_SQL: &str = concat!(
     "SELECT ",
     columns!(),
     " FROM transactions t WHERE t.id = ?1"
 );
 
-pub(super) type TransactionRow = (
+type TransactionRow = (
     String,
     String,
     String,
@@ -55,7 +60,7 @@ fn parsed<T>(text: &str, parse: fn(&str) -> Option<T>, column: &str) -> AppResul
     parse(text).ok_or_else(|| AppError::internal(format!("unknown {column} value: {text}")))
 }
 
-pub(super) fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
+fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
     let (
         id,
         date,
@@ -84,10 +89,81 @@ pub(super) fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> 
     })
 }
 
+#[async_trait]
+impl TransactionStore for SqliteStore {
+    async fn list_transactions(
+        &self,
+        query: &TransactionQuery,
+    ) -> AppResult<Vec<FinanceTransaction>> {
+        let rows = sqlx::query_as::<_, TransactionRow>(LIST_MONTH_SQL)
+            .bind(&query.month)
+            .bind(query.kind.map(TransactionKind::as_str))
+            .bind(query.source.map(TransactionSource::as_str))
+            .bind(query.category_id.as_deref())
+            .bind(query.query.trim())
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(transaction).collect()
+    }
+
+    async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>> {
+        let rows = sqlx::query_as::<_, TransactionRow>(LIST_YEAR_SQL)
+            .bind(format!("{year}-"))
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(transaction).collect()
+    }
+
+    async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {
+        sqlx::query(
+            "INSERT INTO transactions
+                (id, date, description, merchant, amount_cents, kind, status, category_id, category_hint, account_label, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )
+        .bind(&transaction.id)
+        .bind(&transaction.date)
+        .bind(&transaction.description)
+        .bind(&transaction.merchant)
+        .bind(transaction.amount_cents)
+        .bind(transaction.kind.as_str())
+        .bind(transaction.status.as_str())
+        .bind(&transaction.category_id)
+        .bind(&transaction.category_hint)
+        .bind(&transaction.account_label)
+        .bind(transaction.source.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn set_transaction_category(
+        &self,
+        id: &str,
+        category_id: Option<&str>,
+    ) -> AppResult<Option<FinanceTransaction>> {
+        let updated = sqlx::query("UPDATE transactions SET category_id = ?1 WHERE id = ?2")
+            .bind(category_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+
+        if updated.rows_affected() == 0 {
+            return Ok(None);
+        }
+
+        let row = sqlx::query_as::<_, TransactionRow>(GET_SQL)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(transaction).transpose()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BudgetCategory, SqliteStore, Store, TransactionQuery};
+    use crate::store::CategoryStore;
+    use crate::BudgetCategory;
 
     fn transaction(
         id: &str,

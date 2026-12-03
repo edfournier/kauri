@@ -1,12 +1,12 @@
 use crate::{AppResult, FinanceTransaction, NewTransaction, SyncResult, TransactionQuery};
 use tauri::State;
 
-use crate::AppTransactionService;
+use crate::TransactionService;
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_transactions(
-    service: State<'_, AppTransactionService>,
+    service: State<'_, TransactionService>,
     query: TransactionQuery,
 ) -> AppResult<Vec<FinanceTransaction>> {
     service.list_transactions(&query).await
@@ -15,7 +15,7 @@ pub async fn list_transactions(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_transactions_for_year(
-    service: State<'_, AppTransactionService>,
+    service: State<'_, TransactionService>,
     year: i32,
 ) -> AppResult<Vec<FinanceTransaction>> {
     service.list_transactions_for_year(year).await
@@ -24,7 +24,7 @@ pub async fn list_transactions_for_year(
 #[tauri::command]
 #[specta::specta]
 pub async fn create_transaction(
-    service: State<'_, AppTransactionService>,
+    service: State<'_, TransactionService>,
     transaction: NewTransaction,
 ) -> AppResult<FinanceTransaction> {
     service.create_transaction(transaction).await
@@ -33,7 +33,7 @@ pub async fn create_transaction(
 #[tauri::command]
 #[specta::specta]
 pub async fn update_transaction_category(
-    service: State<'_, AppTransactionService>,
+    service: State<'_, TransactionService>,
     transaction_id: String,
     category_id: Option<String>,
 ) -> AppResult<FinanceTransaction> {
@@ -44,6 +44,6 @@ pub async fn update_transaction_category(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_transactions(service: State<'_, AppTransactionService>) -> AppResult<SyncResult> {
+pub async fn sync_transactions(service: State<'_, TransactionService>) -> AppResult<SyncResult> {
     service.sync_transactions().await
 }

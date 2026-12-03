@@ -1,20 +1,18 @@
 use crate::{AppResult, BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory};
 use tauri::State;
 
-use crate::AppBudgetService;
+use crate::BudgetService;
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_categories(
-    service: State<'_, AppBudgetService>,
-) -> AppResult<Vec<BudgetCategory>> {
+pub async fn list_categories(service: State<'_, BudgetService>) -> AppResult<Vec<BudgetCategory>> {
     service.list_categories().await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn create_category(
-    service: State<'_, AppBudgetService>,
+    service: State<'_, BudgetService>,
     category: NewBudgetCategory,
 ) -> AppResult<BudgetCategory> {
     service.create_category(&category).await
@@ -23,7 +21,7 @@ pub async fn create_category(
 #[tauri::command]
 #[specta::specta]
 pub async fn update_category(
-    service: State<'_, AppBudgetService>,
+    service: State<'_, BudgetService>,
     category_id: String,
     changes: BudgetCategoryUpdate,
 ) -> AppResult<BudgetCategory> {
@@ -33,7 +31,7 @@ pub async fn update_category(
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_category(
-    service: State<'_, AppBudgetService>,
+    service: State<'_, BudgetService>,
     category_id: String,
 ) -> AppResult<()> {
     service.delete_category(&category_id).await
@@ -42,7 +40,7 @@ pub async fn delete_category(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_monthly_plan(
-    service: State<'_, AppBudgetService>,
+    service: State<'_, BudgetService>,
     month: String,
 ) -> AppResult<MonthlyPlan> {
     service.get_monthly_plan(&month).await
@@ -51,7 +49,7 @@ pub async fn get_monthly_plan(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_planned_income(
-    service: State<'_, AppBudgetService>,
+    service: State<'_, BudgetService>,
     month: String,
     amount_cents: i64,
 ) -> AppResult<()> {
@@ -61,7 +59,7 @@ pub async fn set_planned_income(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_category_plan(
-    service: State<'_, AppBudgetService>,
+    service: State<'_, BudgetService>,
     month: String,
     category_id: String,
     amount_cents: i64,

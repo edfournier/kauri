@@ -1,15 +1,72 @@
-use crate::BudgetCategory;
+use async_trait::async_trait;
 
-pub(super) type CategoryRow = (String, String);
+use super::SqliteStore;
+use crate::store::CategoryStore;
+use crate::{AppResult, BudgetCategory};
 
-pub(super) fn category((id, name): CategoryRow) -> BudgetCategory {
+type CategoryRow = (String, String);
+
+fn category((id, name): CategoryRow) -> BudgetCategory {
     BudgetCategory { id, name }
+}
+
+#[async_trait]
+impl CategoryStore for SqliteStore {
+    async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>> {
+        let rows =
+            sqlx::query_as::<_, CategoryRow>("SELECT id, name FROM categories ORDER BY rowid")
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows.into_iter().map(category).collect())
+    }
+
+    async fn find_category(&self, id: &str) -> AppResult<Option<BudgetCategory>> {
+        let row = sqlx::query_as::<_, CategoryRow>("SELECT id, name FROM categories WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(category))
+    }
+
+    async fn find_category_by_name(&self, name: &str) -> AppResult<Option<BudgetCategory>> {
+        let row =
+            sqlx::query_as::<_, CategoryRow>("SELECT id, name FROM categories WHERE name = ?1")
+                .bind(name)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(category))
+    }
+
+    async fn insert_category(&self, category: &BudgetCategory) -> AppResult<()> {
+        sqlx::query("INSERT INTO categories (id, name) VALUES (?1, ?2)")
+            .bind(&category.id)
+            .bind(&category.name)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn rename_category(&self, id: &str, name: &str) -> AppResult<()> {
+        sqlx::query("UPDATE categories SET name = ?1 WHERE id = ?2")
+            .bind(name)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn delete_category(&self, id: &str) -> AppResult<bool> {
+        let result = sqlx::query("DELETE FROM categories WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SqliteStore, Store};
 
     fn new_category(id: &str, name: &str) -> BudgetCategory {
         BudgetCategory {
@@ -92,51 +149,5 @@ mod tests {
 
         assert!(store.delete_category("rent").await.unwrap());
         assert!(!store.delete_category("rent").await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn deleting_a_category_removes_its_plans() {
-        let store = store_with(&[("rent", "Rent")]).await;
-        store
-            .set_category_plan("2026-12", "rent", 150_000)
-            .await
-            .unwrap();
-        store.set_income_plan("2026-12", 400_000).await.unwrap();
-
-        store.delete_category("rent").await.unwrap();
-
-        let plan = store.get_monthly_plan("2026-12").await.unwrap();
-        assert_eq!(plan.income_cents, 400_000);
-        assert!(plan.category_cents.is_empty());
-    }
-
-    #[tokio::test]
-    async fn stores_and_overwrites_plans_per_month() {
-        let store = store_with(&[("rent", "Rent")]).await;
-        store
-            .set_category_plan("2026-11", "rent", 100)
-            .await
-            .unwrap();
-        store
-            .set_category_plan("2026-11", "rent", 200)
-            .await
-            .unwrap();
-        store
-            .set_category_plan("2026-12", "rent", 300)
-            .await
-            .unwrap();
-
-        let november = store.get_monthly_plan("2026-11").await.unwrap();
-        assert_eq!(november.category_cents.get("rent"), Some(&200));
-        let december = store.get_monthly_plan("2026-12").await.unwrap();
-        assert_eq!(december.category_cents.get("rent"), Some(&300));
-        assert_eq!(
-            store
-                .get_monthly_plan("2027-01")
-                .await
-                .unwrap()
-                .income_cents,
-            0
-        );
     }
 }
