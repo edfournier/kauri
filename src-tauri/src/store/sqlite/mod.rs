@@ -4,6 +4,8 @@ mod transactions;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use async_trait::async_trait;
+
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
 
@@ -51,6 +53,7 @@ impl SqliteStore {
     }
 }
 
+#[async_trait]
 impl Store for SqliteStore {
     async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>> {
         let rows =

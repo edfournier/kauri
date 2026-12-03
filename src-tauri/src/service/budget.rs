@@ -7,8 +7,8 @@ use crate::models::{
 };
 use crate::store::Store;
 
-pub struct BudgetService<S: Store> {
-    store: Arc<S>,
+pub struct BudgetService {
+    store: Arc<dyn Store>,
 }
 
 fn validated_name(name: &str) -> AppResult<&str> {
@@ -44,8 +44,8 @@ fn slug(name: &str) -> String {
     }
 }
 
-impl<S: Store> BudgetService<S> {
-    pub fn new(store: Arc<S>) -> Self {
+impl BudgetService {
+    pub fn new(store: Arc<dyn Store>) -> Self {
         Self { store }
     }
 
@@ -142,7 +142,7 @@ mod tests {
     use super::*;
     use crate::store::SqliteStore;
 
-    async fn service() -> BudgetService<SqliteStore> {
+    async fn service() -> BudgetService {
         BudgetService::new(Arc::new(SqliteStore::open_in_memory().await.unwrap()))
     }
 

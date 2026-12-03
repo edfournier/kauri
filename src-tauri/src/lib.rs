@@ -1,11 +1,13 @@
 mod commands;
 mod error;
 mod models;
+mod secrets;
 mod service;
 mod store;
 
 pub use error::{AppError, AppResult};
 pub use models::*;
+pub use secrets::{Secret, SecretKey, SecretStore};
 pub use service::{BudgetService, TransactionService};
 pub use store::{SqliteStore, Store};
 
@@ -13,9 +15,6 @@ use std::sync::Arc;
 
 use tauri::Manager;
 use tauri_specta::{collect_commands, Builder};
-
-pub type AppBudgetService = BudgetService<SqliteStore>;
-pub type AppTransactionService = TransactionService<SqliteStore>;
 
 const BINDINGS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/gen/bindings.ts");
 const DATABASE_FILE: &str = "kauri.db";
@@ -61,9 +60,9 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
 
-            let store = Arc::new(tauri::async_runtime::block_on(SqliteStore::open(
-                &data_dir.join(DATABASE_FILE),
-            ))?);
+            let store: Arc<dyn Store> = Arc::new(tauri::async_runtime::block_on(
+                SqliteStore::open(&data_dir.join(DATABASE_FILE)),
+            )?);
             app.manage(BudgetService::new(store.clone()));
             app.manage(TransactionService::new(store));
             Ok(())

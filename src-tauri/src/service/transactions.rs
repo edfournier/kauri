@@ -10,12 +10,12 @@ use crate::models::{
 };
 use crate::store::Store;
 
-pub struct TransactionService<S: Store> {
-    store: Arc<S>,
+pub struct TransactionService {
+    store: Arc<dyn Store>,
 }
 
-impl<S: Store> TransactionService<S> {
-    pub fn new(store: Arc<S>) -> Self {
+impl TransactionService {
+    pub fn new(store: Arc<dyn Store>) -> Self {
         Self { store }
     }
 
@@ -106,7 +106,7 @@ mod tests {
     use crate::models::{BudgetCategory, TransactionKind, TransactionStatus};
     use crate::store::SqliteStore;
 
-    async fn setup() -> (Arc<SqliteStore>, TransactionService<SqliteStore>) {
+    async fn setup() -> (Arc<SqliteStore>, TransactionService) {
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
         (store.clone(), TransactionService::new(store))
     }

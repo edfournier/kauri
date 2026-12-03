@@ -2,66 +2,48 @@ mod sqlite;
 
 pub use sqlite::SqliteStore;
 
-use std::future::Future;
+use async_trait::async_trait;
 
 use crate::error::AppResult;
 use crate::models::{BudgetCategory, FinanceTransaction, MonthlyPlan, TransactionQuery};
 
-pub trait Store: Send + Sync + 'static {
-    fn list_categories(&self) -> impl Future<Output = AppResult<Vec<BudgetCategory>>> + Send;
+#[async_trait]
+pub trait Store: Send + Sync {
+    async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>>;
 
-    fn find_category(
-        &self,
-        id: &str,
-    ) -> impl Future<Output = AppResult<Option<BudgetCategory>>> + Send;
+    async fn find_category(&self, id: &str) -> AppResult<Option<BudgetCategory>>;
 
-    fn find_category_by_name(
-        &self,
-        name: &str,
-    ) -> impl Future<Output = AppResult<Option<BudgetCategory>>> + Send;
+    async fn find_category_by_name(&self, name: &str) -> AppResult<Option<BudgetCategory>>;
 
-    fn insert_category(
-        &self,
-        category: &BudgetCategory,
-    ) -> impl Future<Output = AppResult<()>> + Send;
+    async fn insert_category(&self, category: &BudgetCategory) -> AppResult<()>;
 
-    fn rename_category(&self, id: &str, name: &str) -> impl Future<Output = AppResult<()>> + Send;
+    async fn rename_category(&self, id: &str, name: &str) -> AppResult<()>;
 
-    fn delete_category(&self, id: &str) -> impl Future<Output = AppResult<bool>> + Send;
+    async fn delete_category(&self, id: &str) -> AppResult<bool>;
 
-    fn get_monthly_plan(&self, month: &str) -> impl Future<Output = AppResult<MonthlyPlan>> + Send;
+    async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan>;
 
-    fn set_income_plan(
-        &self,
-        month: &str,
-        amount_cents: i64,
-    ) -> impl Future<Output = AppResult<()>> + Send;
+    async fn set_income_plan(&self, month: &str, amount_cents: i64) -> AppResult<()>;
 
-    fn set_category_plan(
+    async fn set_category_plan(
         &self,
         month: &str,
         category_id: &str,
         amount_cents: i64,
-    ) -> impl Future<Output = AppResult<()>> + Send;
+    ) -> AppResult<()>;
 
-    fn list_transactions(
+    async fn list_transactions(
         &self,
         query: &TransactionQuery,
-    ) -> impl Future<Output = AppResult<Vec<FinanceTransaction>>> + Send;
+    ) -> AppResult<Vec<FinanceTransaction>>;
 
-    fn list_transactions_for_year(
-        &self,
-        year: i32,
-    ) -> impl Future<Output = AppResult<Vec<FinanceTransaction>>> + Send;
+    async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>>;
 
-    fn insert_transaction(
-        &self,
-        transaction: &FinanceTransaction,
-    ) -> impl Future<Output = AppResult<()>> + Send;
+    async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()>;
 
-    fn set_transaction_category(
+    async fn set_transaction_category(
         &self,
         id: &str,
         category_id: Option<&str>,
-    ) -> impl Future<Output = AppResult<Option<FinanceTransaction>>> + Send;
+    ) -> AppResult<Option<FinanceTransaction>>;
 }
