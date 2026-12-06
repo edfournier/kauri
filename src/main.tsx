@@ -2,10 +2,13 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import App from "./App";
+import { createBrowserHistory, createHashHistory, RouterProvider } from "@tanstack/react-router";
+import { createAppRouter } from "./router";
 import { StubBudgetService } from "./services/stub/budget";
+import { StubPlaidService } from "./services/stub/plaid";
 import { StubTransactionService } from "./services/stub/transactions";
 import { TauriBudgetService } from "./services/tauri/budget";
+import { TauriPlaidService } from "./services/tauri/plaid";
 import { TauriTransactionService } from "./services/tauri/transactions";
 import { ServiceProvider } from "./contexts/ServiceProvider";
 import type { Services } from "./contexts/ServiceContext";
@@ -25,14 +28,24 @@ const queryClient = new QueryClient({
 });
 
 const services: Services = isTauri()
-    ? { transactions: new TauriTransactionService(), budgets: new TauriBudgetService() }
-    : { transactions: new StubTransactionService(), budgets: new StubBudgetService() };
+    ? {
+          transactions: new TauriTransactionService(),
+          budgets: new TauriBudgetService(),
+          plaid: new TauriPlaidService(),
+      }
+    : {
+          transactions: new StubTransactionService(),
+          budgets: new StubBudgetService(),
+          plaid: new StubPlaidService(),
+      };
+
+const router = createAppRouter(isTauri() ? createHashHistory() : createBrowserHistory());
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
         <QueryClientProvider client={queryClient}>
             <ServiceProvider services={services}>
-                <App />
+                <RouterProvider router={router} />
             </ServiceProvider>
         </QueryClientProvider>
     </React.StrictMode>,

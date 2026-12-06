@@ -1,0 +1,407 @@
+use std::sync::Arc;
+
+use crate::error::{AppError, AppResult};
+use crate::models::{PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidSettings};
+use crate::secrets::{Secret, SecretKey, SecretStore};
+use crate::store::{SettingKey, SettingsStore};
+
+const MAX_KEY_LENGTH: usize = 128;
+const HINT_LENGTH: usize = 4;
+const PLAID_SECRET_KEYS: [SecretKey; 2] = [SecretKey::PlaidClientId, SecretKey::PlaidSecret];
+
+pub struct PlaidCredentials {
+    pub client_id: String,
+    pub secret: Secret,
+    pub environment: PlaidEnvironment,
+}
+
+pub enum PlaidCredentialSource {
+    Byok {
+        secrets: Arc<dyn SecretStore>,
+        settings: Arc<dyn SettingsStore>,
+    },
+    Managed {
+        secrets: Arc<dyn SecretStore>,
+        environment: Option<PlaidEnvironment>,
+    },
+}
+
+pub struct PlaidService {
+    source: PlaidCredentialSource,
+}
+
+fn validated_key<'a>(value: &'a str, label: &str) -> AppResult<&'a str> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(AppError::new(format!("Enter your Plaid {label}.")));
+    }
+
+    let well_formed = value.len() <= MAX_KEY_LENGTH
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    if !well_formed {
+        return Err(AppError::new(format!(
+            "That doesn't look like a Plaid {label}. Copy it again from the Plaid dashboard."
+        )));
+    }
+
+    Ok(value)
+}
+
+fn hint(client_id: &str) -> String {
+    let skip = client_id.chars().count().saturating_sub(HINT_LENGTH);
+    format!("…{}", client_id.chars().skip(skip).collect::<String>())
+}
+
+impl PlaidService {
+    pub fn new(source: PlaidCredentialSource) -> Self {
+        Self { source }
+    }
+
+    fn mode(&self) -> PlaidCredentialMode {
+        match self.source {
+            PlaidCredentialSource::Byok { .. } => PlaidCredentialMode::Byok,
+            PlaidCredentialSource::Managed { .. } => PlaidCredentialMode::Managed,
+        }
+    }
+
+    fn secrets(&self) -> &dyn SecretStore {
+        match &self.source {
+            PlaidCredentialSource::Byok { secrets, .. } => secrets.as_ref(),
+            PlaidCredentialSource::Managed { secrets, .. } => secrets.as_ref(),
+        }
+    }
+
+    fn byok_stores(&self) -> AppResult<(&dyn SecretStore, &dyn SettingsStore)> {
+        match &self.source {
+            PlaidCredentialSource::Byok { secrets, settings } => {
+                Ok((secrets.as_ref(), settings.as_ref()))
+            }
+            PlaidCredentialSource::Managed { .. } => Err(AppError::new(
+                "Plaid is managed by this server, so its keys can't be changed here.",
+            )),
+        }
+    }
+
+    async fn environment(&self) -> AppResult<Option<PlaidEnvironment>> {
+        let settings = match &self.source {
+            PlaidCredentialSource::Byok { settings, .. } => settings,
+            PlaidCredentialSource::Managed { environment, .. } => return Ok(*environment),
+        };
+
+        let Some(value) = settings.get_setting(SettingKey::PlaidEnvironment).await? else {
+            return Ok(None);
+        };
+
+        PlaidEnvironment::parse(&value)
+            .map(Some)
+            .ok_or_else(|| AppError::internal(format!("unknown Plaid environment {value:?}")))
+    }
+
+    pub async fn credentials(&self) -> AppResult<Option<PlaidCredentials>> {
+        let secrets = self.secrets();
+        let client_id = secrets.get(SecretKey::PlaidClientId).await?;
+        let secret = secrets.get(SecretKey::PlaidSecret).await?;
+        let environment = self.environment().await?;
+
+        let (Some(client_id), Some(secret), Some(environment)) = (client_id, secret, environment)
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(PlaidCredentials {
+            client_id: client_id.expose().to_string(),
+            secret,
+            environment,
+        }))
+    }
+
+    pub async fn get_settings(&self) -> AppResult<PlaidSettings> {
+        let mode = self.mode();
+        let credentials = self.credentials().await?;
+
+        let (environment, client_id_hint) = match (&credentials, mode) {
+            (Some(credentials), PlaidCredentialMode::Byok) => (
+                Some(credentials.environment),
+                Some(hint(&credentials.client_id)),
+            ),
+            _ => (None, None),
+        };
+
+        Ok(PlaidSettings {
+            mode,
+            configured: credentials.is_some(),
+            environment,
+            client_id_hint,
+        })
+    }
+
+    pub async fn save_credentials(
+        &self,
+        input: &PlaidCredentialsInput,
+    ) -> AppResult<PlaidSettings> {
+        let (secrets, settings) = self.byok_stores()?;
+
+        let client_id = validated_key(&input.client_id, "client ID")?;
+        let secret = validated_key(&input.secret, "secret")?;
+
+        secrets
+            .set(SecretKey::PlaidClientId, &Secret::new(client_id))
+            .await?;
+        secrets
+            .set(SecretKey::PlaidSecret, &Secret::new(secret))
+            .await?;
+        settings
+            .set_setting(SettingKey::PlaidEnvironment, input.environment.as_str())
+            .await?;
+
+        self.get_settings().await
+    }
+
+    pub async fn clear_credentials(&self) -> AppResult<()> {
+        let (secrets, settings) = self.byok_stores()?;
+
+        for key in PLAID_SECRET_KEYS {
+            secrets.delete(key).await?;
+        }
+        settings
+            .delete_setting(SettingKey::PlaidEnvironment)
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::secrets::{EnvSecretStore, KeyringSecretStore};
+    use crate::store::SqliteStore;
+
+    struct Byok {
+        service: PlaidService,
+        secrets: Arc<KeyringSecretStore>,
+        settings: Arc<SqliteStore>,
+    }
+
+    async fn byok() -> Byok {
+        let secrets = Arc::new(KeyringSecretStore::with_store(
+            keyring_core::mock::Store::new().unwrap(),
+            "com.kauri.test",
+        ));
+        let settings = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let service = PlaidService::new(PlaidCredentialSource::Byok {
+            secrets: secrets.clone(),
+            settings: settings.clone(),
+        });
+
+        Byok {
+            service,
+            secrets,
+            settings,
+        }
+    }
+
+    fn managed(vars: &[(&str, &str)], environment: Option<PlaidEnvironment>) -> PlaidService {
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let secrets = EnvSecretStore::from_lookup(|name| vars.get(name).cloned());
+
+        PlaidService::new(PlaidCredentialSource::Managed {
+            secrets: Arc::new(secrets),
+            environment,
+        })
+    }
+
+    fn input(client_id: &str, secret: &str) -> PlaidCredentialsInput {
+        PlaidCredentialsInput {
+            client_id: client_id.into(),
+            secret: secret.into(),
+            environment: PlaidEnvironment::Sandbox,
+        }
+    }
+
+    #[tokio::test]
+    async fn byok_starts_unconfigured() {
+        let settings = byok().await.service.get_settings().await.unwrap();
+
+        assert_eq!(settings.mode, PlaidCredentialMode::Byok);
+        assert!(!settings.configured);
+        assert!(settings.client_id_hint.is_none());
+    }
+
+    #[tokio::test]
+    async fn saves_trimmed_credentials_and_only_reports_a_hint() {
+        let Byok { service, .. } = byok().await;
+
+        let settings = service
+            .save_credentials(&input("  5f1a2b3c4d5e6f7a8b9c0d1e ", "sandbox_secret_123"))
+            .await
+            .unwrap();
+
+        assert!(settings.configured);
+        assert_eq!(settings.environment, Some(PlaidEnvironment::Sandbox));
+        assert_eq!(settings.client_id_hint.as_deref(), Some("…0d1e"));
+
+        let credentials = service.credentials().await.unwrap().unwrap();
+        assert_eq!(credentials.client_id, "5f1a2b3c4d5e6f7a8b9c0d1e");
+        assert_eq!(credentials.secret.expose(), "sandbox_secret_123");
+    }
+
+    #[tokio::test]
+    async fn keys_go_to_the_secret_store_and_environment_to_settings() {
+        let Byok {
+            service,
+            secrets,
+            settings,
+        } = byok().await;
+
+        service
+            .save_credentials(&input("client", "secret"))
+            .await
+            .unwrap();
+
+        let environment = settings
+            .get_setting(SettingKey::PlaidEnvironment)
+            .await
+            .unwrap();
+        assert_eq!(environment.as_deref(), Some("sandbox"));
+
+        let secret = secrets.get(SecretKey::PlaidSecret).await.unwrap().unwrap();
+        assert_eq!(secret.expose(), "secret");
+    }
+
+    #[tokio::test]
+    async fn rejects_blank_or_malformed_keys() {
+        let Byok { service, .. } = byok().await;
+
+        assert!(service
+            .save_credentials(&input("", "secret"))
+            .await
+            .is_err());
+        assert!(service
+            .save_credentials(&input("client", "  "))
+            .await
+            .is_err());
+        assert!(service
+            .save_credentials(&input("client id", "secret"))
+            .await
+            .is_err());
+        assert!(service
+            .save_credentials(&input("client", &"a".repeat(MAX_KEY_LENGTH + 1)))
+            .await
+            .is_err());
+
+        assert!(!service.get_settings().await.unwrap().configured);
+    }
+
+    #[tokio::test]
+    async fn clearing_removes_keys_and_environment() {
+        let Byok {
+            service, settings, ..
+        } = byok().await;
+        service
+            .save_credentials(&input("client", "secret"))
+            .await
+            .unwrap();
+
+        service.clear_credentials().await.unwrap();
+
+        assert!(service.credentials().await.unwrap().is_none());
+        assert!(settings
+            .get_setting(SettingKey::PlaidEnvironment)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn missing_environment_reads_as_unconfigured() {
+        let Byok {
+            service, settings, ..
+        } = byok().await;
+        service
+            .save_credentials(&input("client", "secret"))
+            .await
+            .unwrap();
+
+        settings
+            .delete_setting(SettingKey::PlaidEnvironment)
+            .await
+            .unwrap();
+
+        assert!(!service.get_settings().await.unwrap().configured);
+    }
+
+    #[tokio::test]
+    async fn unknown_stored_environment_is_an_error() {
+        let Byok {
+            service, settings, ..
+        } = byok().await;
+        service
+            .save_credentials(&input("client", "secret"))
+            .await
+            .unwrap();
+
+        settings
+            .set_setting(SettingKey::PlaidEnvironment, "development")
+            .await
+            .unwrap();
+
+        assert!(service.credentials().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn managed_mode_reports_configuration_without_details() {
+        let service = managed(
+            &[
+                ("KAURI_PLAID_CLIENT_ID", "client"),
+                ("KAURI_PLAID_SECRET", "secret"),
+            ],
+            Some(PlaidEnvironment::Production),
+        );
+
+        let settings = service.get_settings().await.unwrap();
+
+        assert_eq!(settings.mode, PlaidCredentialMode::Managed);
+        assert!(settings.configured);
+        assert!(settings.environment.is_none());
+        assert!(settings.client_id_hint.is_none());
+
+        let credentials = service.credentials().await.unwrap().unwrap();
+        assert_eq!(credentials.environment, PlaidEnvironment::Production);
+    }
+
+    #[tokio::test]
+    async fn managed_mode_without_full_config_is_unconfigured() {
+        let keys_only = managed(
+            &[
+                ("KAURI_PLAID_CLIENT_ID", "client"),
+                ("KAURI_PLAID_SECRET", "secret"),
+            ],
+            None,
+        );
+        let environment_only = managed(
+            &[("KAURI_PLAID_CLIENT_ID", "client")],
+            Some(PlaidEnvironment::Sandbox),
+        );
+
+        assert!(!keys_only.get_settings().await.unwrap().configured);
+        assert!(!environment_only.get_settings().await.unwrap().configured);
+    }
+
+    #[tokio::test]
+    async fn managed_mode_rejects_changes() {
+        let service = managed(&[], Some(PlaidEnvironment::Sandbox));
+
+        assert!(service
+            .save_credentials(&input("client", "secret"))
+            .await
+            .is_err());
+        assert!(service.clear_credentials().await.is_err());
+    }
+}

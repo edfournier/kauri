@@ -1,5 +1,6 @@
 mod categories;
 mod plans;
+mod settings;
 mod transactions;
 
 use std::path::Path;

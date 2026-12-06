@@ -53,3 +53,25 @@ pub trait TransactionStore: Send + Sync {
         category_id: Option<&str>,
     ) -> AppResult<Option<FinanceTransaction>>;
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingKey {
+    PlaidEnvironment,
+}
+
+impl SettingKey {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PlaidEnvironment => "plaid.environment",
+        }
+    }
+}
+
+#[async_trait]
+pub trait SettingsStore: Send + Sync {
+    async fn get_setting(&self, key: SettingKey) -> AppResult<Option<String>>;
+
+    async fn set_setting(&self, key: SettingKey, value: &str) -> AppResult<()>;
+
+    async fn delete_setting(&self, key: SettingKey) -> AppResult<bool>;
+}

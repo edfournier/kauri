@@ -17,6 +17,9 @@ export const commands = {
 	createTransaction: (transaction: NewTransaction, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("create_transaction", { transaction }, options),
 	updateTransactionCategory: (transactionId: string, categoryId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("update_transaction_category", { transactionId, categoryId }, options),
 	syncTransactions: (options?: InvokeOptions) => __TAURI_INVOKE<SyncResult>("sync_transactions", undefined, options),
+	getPlaidSettings: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("get_plaid_settings", undefined, options),
+	savePlaidCredentials: (credentials: PlaidCredentialsInput, options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("save_plaid_credentials", { credentials }, options),
+	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
 };
 
 /* Types */
@@ -67,6 +70,23 @@ export type NewTransaction = {
 	categoryId?: string | null,
 	categoryHint?: string | null,
 	accountLabel: string,
+};
+
+export type PlaidCredentialMode = "byok" | "managed";
+
+export type PlaidCredentialsInput = {
+	clientId: string,
+	secret: string,
+	environment: PlaidEnvironment,
+};
+
+export type PlaidEnvironment = "sandbox" | "production";
+
+export type PlaidSettings = {
+	mode: PlaidCredentialMode,
+	configured: boolean,
+	environment?: PlaidEnvironment | null,
+	clientIdHint?: string | null,
 };
 
 export type SyncResult = {

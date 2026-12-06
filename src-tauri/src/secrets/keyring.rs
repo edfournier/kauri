@@ -67,10 +67,6 @@ impl SecretStore for KeyringSecretStore {
             Err(error) => Err(keyring_error(error)),
         }
     }
-
-    fn is_writable(&self) -> bool {
-        true
-    }
 }
 
 #[cfg(windows)]

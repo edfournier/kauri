@@ -8,8 +8,12 @@ mod store;
 pub use error::{AppError, AppResult};
 pub use models::*;
 pub use secrets::{EnvSecretStore, KeyringSecretStore, Secret, SecretKey, SecretStore};
-pub use service::{BudgetService, TransactionService};
-pub use store::{CategoryStore, PlanStore, SqliteStore, TransactionStore};
+pub use service::{
+    BudgetService, PlaidCredentialSource, PlaidCredentials, PlaidService, TransactionService,
+};
+pub use store::{
+    CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore, TransactionStore,
+};
 
 use std::sync::Arc;
 
@@ -34,6 +38,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::create_transaction,
             commands::update_transaction_category,
             commands::sync_transactions,
+            commands::get_plaid_settings,
+            commands::save_plaid_credentials,
+            commands::clear_plaid_credentials,
         ])
         .dangerously_cast_bigints_to_number()
         .disable_serde_phases()
@@ -66,7 +73,10 @@ pub fn run() {
             let secrets: Arc<dyn SecretStore> =
                 Arc::new(KeyringSecretStore::new(app.config().identifier.clone()));
 
-            app.manage(secrets);
+            app.manage(PlaidService::new(PlaidCredentialSource::Byok {
+                secrets,
+                settings: store.clone(),
+            }));
             app.manage(BudgetService::new(store.clone(), store.clone()));
             app.manage(TransactionService::new(store.clone(), store));
             Ok(())

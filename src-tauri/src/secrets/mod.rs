@@ -52,8 +52,6 @@ pub trait SecretStore: Send + Sync {
     async fn set(&self, key: SecretKey, secret: &Secret) -> AppResult<()>;
 
     async fn delete(&self, key: SecretKey) -> AppResult<bool>;
-
-    fn is_writable(&self) -> bool;
 }
 
 #[cfg(test)]

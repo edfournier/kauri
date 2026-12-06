@@ -6,6 +6,8 @@ import type {
     MonthlyPlan,
     NewBudgetCategory,
     NewTransaction,
+    PlaidCredentialsInput,
+    PlaidSettings,
     SyncResult,
 } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
@@ -13,6 +15,7 @@ import type { TransactionFilters } from "../domain/transactions";
 export interface Services {
     transactions: TransactionService;
     budgets: BudgetService;
+    plaid: PlaidService;
 }
 
 export interface TransactionService {
@@ -31,6 +34,12 @@ export interface BudgetService {
     getMonthlyPlan(month: string): Promise<MonthlyPlan>;
     setPlannedIncome(month: string, amountCents: number): Promise<void>;
     setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void>;
+}
+
+export interface PlaidService {
+    getSettings(): Promise<PlaidSettings>;
+    saveCredentials(credentials: PlaidCredentialsInput): Promise<PlaidSettings>;
+    clearCredentials(): Promise<void>;
 }
 
 export const ServiceContext = createContext<Services | null>(null);

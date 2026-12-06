@@ -31,3 +31,8 @@ CREATE TABLE transactions (
 
 CREATE INDEX transactions_date_idx ON transactions (date);
 CREATE INDEX transactions_category_idx ON transactions (category_id);
+
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);

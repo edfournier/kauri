@@ -51,10 +51,6 @@ impl SecretStore for EnvSecretStore {
     async fn delete(&self, _key: SecretKey) -> AppResult<bool> {
         Err(read_only())
     }
-
-    fn is_writable(&self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]
@@ -96,7 +92,6 @@ mod tests {
     async fn writes_are_rejected() {
         let store = store(&[("KAURI_PLAID_SECRET", "sandbox-secret")]);
 
-        assert!(!store.is_writable());
         assert!(store
             .set(SecretKey::PlaidSecret, &Secret::new("other"))
             .await
