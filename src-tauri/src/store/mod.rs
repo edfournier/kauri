@@ -10,24 +10,17 @@ use crate::models::{BudgetCategory, FinanceTransaction, MonthlyPlan, Transaction
 #[async_trait]
 pub trait CategoryStore: Send + Sync {
     async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>>;
-
     async fn find_category(&self, id: &str) -> AppResult<Option<BudgetCategory>>;
-
     async fn find_category_by_name(&self, name: &str) -> AppResult<Option<BudgetCategory>>;
-
     async fn insert_category(&self, category: &BudgetCategory) -> AppResult<()>;
-
     async fn rename_category(&self, id: &str, name: &str) -> AppResult<()>;
-
     async fn delete_category(&self, id: &str) -> AppResult<bool>;
 }
 
 #[async_trait]
 pub trait PlanStore: Send + Sync {
     async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan>;
-
     async fn set_income_plan(&self, month: &str, amount_cents: i64) -> AppResult<()>;
-
     async fn set_category_plan(
         &self,
         month: &str,
@@ -42,11 +35,8 @@ pub trait TransactionStore: Send + Sync {
         &self,
         query: &TransactionQuery,
     ) -> AppResult<Vec<FinanceTransaction>>;
-
     async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>>;
-
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()>;
-
     async fn set_transaction_category(
         &self,
         id: &str,
@@ -70,8 +60,6 @@ impl SettingKey {
 #[async_trait]
 pub trait SettingsStore: Send + Sync {
     async fn get_setting(&self, key: SettingKey) -> AppResult<Option<String>>;
-
     async fn set_setting(&self, key: SettingKey, value: &str) -> AppResult<()>;
-
     async fn delete_setting(&self, key: SettingKey) -> AppResult<bool>;
 }

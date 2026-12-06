@@ -48,9 +48,7 @@ impl fmt::Debug for Secret {
 #[async_trait]
 pub trait SecretStore: Send + Sync {
     async fn get(&self, key: SecretKey) -> AppResult<Option<Secret>>;
-
     async fn set(&self, key: SecretKey, secret: &Secret) -> AppResult<()>;
-
     async fn delete(&self, key: SecretKey) -> AppResult<bool>;
 }
 
