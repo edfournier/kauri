@@ -20,6 +20,7 @@ export const commands = {
 	getPlaidSettings: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("get_plaid_settings", undefined, options),
 	savePlaidCredentials: (credentials: PlaidCredentialsInput, options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("save_plaid_credentials", { credentials }, options),
 	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
+	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
 };
 
 /* Types */
@@ -81,6 +82,11 @@ export type PlaidCredentialsInput = {
 };
 
 export type PlaidEnvironment = "sandbox" | "production";
+
+export type PlaidLinkToken = {
+	linkToken: string,
+	expiration: string,
+};
 
 export type PlaidSettings = {
 	mode: PlaidCredentialMode,

@@ -3,7 +3,9 @@ mod plaid;
 mod transactions;
 
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory};
-pub use plaid::{PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidSettings};
+pub use plaid::{
+    PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkToken, PlaidSettings,
+};
 pub use transactions::{
     FinanceTransaction, NewTransaction, SyncResult, TransactionKind, TransactionQuery,
     TransactionSource, TransactionStatus,

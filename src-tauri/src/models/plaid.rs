@@ -40,3 +40,10 @@ pub struct PlaidCredentialsInput {
     pub secret: String,
     pub environment: PlaidEnvironment,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaidLinkToken {
+    pub link_token: String,
+    pub expiration: String,
+}

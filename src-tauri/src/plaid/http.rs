@@ -1,0 +1,586 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
+
+use super::types::{
+    LinkToken, LinkTokenRequest, PlaidAccount, PlaidProduct, PublicTokenExchange,
+    TransactionsSyncPage,
+};
+use super::{PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidResult};
+use crate::models::PlaidEnvironment;
+use crate::secrets::Secret;
+
+const API_VERSION: &str = "2020-09-14";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const SYNC_PAGE_SIZE: u16 = 500;
+
+pub struct HttpPlaidClient {
+    http: reqwest::Client,
+    base_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InstitutionsBody<'a> {
+    count: u16,
+    offset: u16,
+    country_codes: &'a [String],
+}
+
+#[derive(Serialize)]
+struct LinkTokenBody<'a> {
+    client_name: &'a str,
+    language: &'a str,
+    country_codes: &'a [String],
+    user: LinkTokenUser<'a>,
+    products: &'a [PlaidProduct],
+    transactions: LinkTokenTransactions,
+}
+
+#[derive(Serialize)]
+struct LinkTokenUser<'a> {
+    client_user_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct LinkTokenTransactions {
+    days_requested: u16,
+}
+
+#[derive(Serialize)]
+struct PublicTokenBody<'a> {
+    public_token: &'a str,
+}
+
+#[derive(Serialize)]
+struct AccessTokenBody<'a> {
+    access_token: &'a str,
+}
+
+#[derive(Serialize)]
+struct TransactionsSyncBody<'a> {
+    access_token: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<&'a str>,
+    count: u16,
+}
+
+#[derive(Deserialize)]
+struct PublicTokenResponse {
+    access_token: String,
+    item_id: String,
+}
+
+#[derive(Deserialize)]
+struct AccountsResponse {
+    accounts: Vec<PlaidAccount>,
+}
+
+fn transport(error: reqwest::Error) -> PlaidError {
+    PlaidError::Transport(error.without_url().to_string())
+}
+
+impl HttpPlaidClient {
+    pub fn new() -> PlaidResult<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(transport)?;
+
+        Ok(Self {
+            http,
+            base_url: None,
+        })
+    }
+
+    #[cfg(test)]
+    fn with_base_url(base_url: impl Into<String>) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            base_url: Some(base_url.into()),
+        }
+    }
+
+    fn url(&self, environment: PlaidEnvironment, path: &str) -> String {
+        let base = match (&self.base_url, environment) {
+            (Some(base), _) => base.as_str(),
+            (None, PlaidEnvironment::Sandbox) => "https://sandbox.plaid.com",
+            (None, PlaidEnvironment::Production) => "https://production.plaid.com",
+        };
+        format!("{base}{path}")
+    }
+
+    async fn post<B: Serialize + Sync, R: DeserializeOwned>(
+        &self,
+        credentials: &PlaidCredentials,
+        path: &str,
+        body: &B,
+    ) -> PlaidResult<R> {
+        let response = self
+            .http
+            .post(self.url(credentials.environment, path))
+            .header("PLAID-CLIENT-ID", &credentials.client_id)
+            .header("PLAID-SECRET", credentials.secret.expose())
+            .header("Plaid-Version", API_VERSION)
+            .json(body)
+            .send()
+            .await
+            .map_err(transport)?;
+
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(transport)?;
+
+        if status.is_success() {
+            return serde_json::from_slice(&bytes)
+                .map_err(|error| PlaidError::UnexpectedResponse(format!("{path}: {error}")));
+        }
+
+        match serde_json::from_slice::<PlaidApiError>(&bytes) {
+            Ok(error) => Err(PlaidError::Api(error)),
+            Err(_) => Err(PlaidError::UnexpectedResponse(format!(
+                "{path} returned HTTP {status}"
+            ))),
+        }
+    }
+}
+
+#[async_trait]
+impl PlaidApi for HttpPlaidClient {
+    async fn verify_credentials(
+        &self,
+        credentials: &PlaidCredentials,
+        country_codes: &[String],
+    ) -> PlaidResult<()> {
+        let body = InstitutionsBody {
+            count: 1,
+            offset: 0,
+            country_codes,
+        };
+
+        self.post::<_, IgnoredAny>(credentials, "/institutions/get", &body)
+            .await?;
+        Ok(())
+    }
+
+    async fn create_link_token(
+        &self,
+        credentials: &PlaidCredentials,
+        request: &LinkTokenRequest,
+    ) -> PlaidResult<LinkToken> {
+        let body = LinkTokenBody {
+            client_name: &request.client_name,
+            language: &request.language,
+            country_codes: &request.country_codes,
+            user: LinkTokenUser {
+                client_user_id: &request.client_user_id,
+            },
+            products: &request.products,
+            transactions: LinkTokenTransactions {
+                days_requested: request.transactions_days_requested,
+            },
+        };
+
+        self.post(credentials, "/link/token/create", &body).await
+    }
+
+    async fn exchange_public_token(
+        &self,
+        credentials: &PlaidCredentials,
+        public_token: &str,
+    ) -> PlaidResult<PublicTokenExchange> {
+        let body = PublicTokenBody { public_token };
+
+        let response: PublicTokenResponse = self
+            .post(credentials, "/item/public_token/exchange", &body)
+            .await?;
+
+        Ok(PublicTokenExchange {
+            access_token: Secret::new(response.access_token),
+            item_id: response.item_id,
+        })
+    }
+
+    async fn get_accounts(
+        &self,
+        credentials: &PlaidCredentials,
+        access_token: &Secret,
+    ) -> PlaidResult<Vec<PlaidAccount>> {
+        let body = AccessTokenBody {
+            access_token: access_token.expose(),
+        };
+
+        let response: AccountsResponse = self.post(credentials, "/accounts/get", &body).await?;
+        Ok(response.accounts)
+    }
+
+    async fn sync_transactions(
+        &self,
+        credentials: &PlaidCredentials,
+        access_token: &Secret,
+        cursor: Option<&str>,
+    ) -> PlaidResult<TransactionsSyncPage> {
+        let body = TransactionsSyncBody {
+            access_token: access_token.expose(),
+            cursor,
+            count: SYNC_PAGE_SIZE,
+        };
+
+        self.post(credentials, "/transactions/sync", &body).await
+    }
+
+    async fn remove_item(
+        &self,
+        credentials: &PlaidCredentials,
+        access_token: &Secret,
+    ) -> PlaidResult<()> {
+        let body = AccessTokenBody {
+            access_token: access_token.expose(),
+        };
+
+        self.post::<_, IgnoredAny>(credentials, "/item/remove", &body)
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::plaid::TransactionsUpdateStatus;
+
+    fn credentials() -> PlaidCredentials {
+        PlaidCredentials {
+            client_id: "client-id".into(),
+            secret: Secret::new("sandbox-secret"),
+            environment: PlaidEnvironment::Sandbox,
+        }
+    }
+
+    async fn respond(
+        route: &str,
+        expected_body: serde_json::Value,
+        response: ResponseTemplate,
+    ) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(route))
+            .and(header("PLAID-CLIENT-ID", "client-id"))
+            .and(header("PLAID-SECRET", "sandbox-secret"))
+            .and(header("Plaid-Version", API_VERSION))
+            .and(body_json(expected_body))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn countries(codes: &[&str]) -> Vec<String> {
+        codes.iter().map(|code| code.to_string()).collect()
+    }
+
+    fn ok(body: serde_json::Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(body)
+    }
+
+    #[test]
+    fn environments_map_to_plaid_hosts() {
+        let client = HttpPlaidClient::new().unwrap();
+
+        assert_eq!(
+            client.url(PlaidEnvironment::Sandbox, "/item/remove"),
+            "https://sandbox.plaid.com/item/remove"
+        );
+        assert_eq!(
+            client.url(PlaidEnvironment::Production, "/item/remove"),
+            "https://production.plaid.com/item/remove"
+        );
+    }
+
+    #[tokio::test]
+    async fn verifies_credentials_with_a_minimal_institutions_call() {
+        let server = respond(
+            "/institutions/get",
+            json!({ "count": 1, "offset": 0, "country_codes": ["US", "CA"] }),
+            ok(json!({ "institutions": [], "total": 0, "request_id": "req" })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+
+        client
+            .verify_credentials(&credentials(), &countries(&["US", "CA"]))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn parses_plaid_errors_and_detects_invalid_keys() {
+        let server = respond(
+            "/institutions/get",
+            json!({ "count": 1, "offset": 0, "country_codes": ["US"] }),
+            ResponseTemplate::new(400).set_body_json(json!({
+                "error_type": "INVALID_INPUT",
+                "error_code": "INVALID_API_KEYS",
+                "error_message": "invalid client_id or secret provided",
+                "display_message": null,
+                "request_id": "req-1"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let error = client
+            .verify_credentials(&credentials(), &countries(&["US"]))
+            .await
+            .unwrap_err();
+
+        assert!(error.is_invalid_api_keys());
+        let PlaidError::Api(api_error) = error else {
+            panic!("expected an API error");
+        };
+        assert_eq!(api_error.request_id.as_deref(), Some("req-1"));
+    }
+
+    #[tokio::test]
+    async fn non_json_failures_are_unexpected_responses() {
+        let server = respond(
+            "/institutions/get",
+            json!({ "count": 1, "offset": 0, "country_codes": ["US"] }),
+            ResponseTemplate::new(502).set_body_string("Bad Gateway"),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let error = client
+            .verify_credentials(&credentials(), &countries(&["US"]))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, PlaidError::UnexpectedResponse(_)));
+        assert!(!error.is_invalid_api_keys());
+    }
+
+    #[tokio::test]
+    async fn creates_link_tokens() {
+        let server = respond(
+            "/link/token/create",
+            json!({
+                "client_name": "Kauri",
+                "language": "en",
+                "country_codes": ["US"],
+                "user": { "client_user_id": "local" },
+                "products": ["transactions"],
+                "transactions": { "days_requested": 730 }
+            }),
+            ok(json!({
+                "link_token": "link-sandbox-123",
+                "expiration": "2026-12-07T02:00:00Z",
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let request = LinkTokenRequest {
+            client_name: "Kauri".into(),
+            client_user_id: "local".into(),
+            language: "en".into(),
+            country_codes: countries(&["US"]),
+            products: vec![PlaidProduct::Transactions],
+            transactions_days_requested: 730,
+        };
+
+        let token = client
+            .create_link_token(&credentials(), &request)
+            .await
+            .unwrap();
+
+        assert_eq!(token.link_token, "link-sandbox-123");
+        assert_eq!(token.expiration, "2026-12-07T02:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn exchanges_public_tokens_for_secret_access_tokens() {
+        let server = respond(
+            "/item/public_token/exchange",
+            json!({ "public_token": "public-sandbox-1" }),
+            ok(json!({
+                "access_token": "access-sandbox-1",
+                "item_id": "item-1",
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let exchange = client
+            .exchange_public_token(&credentials(), "public-sandbox-1")
+            .await
+            .unwrap();
+
+        assert_eq!(exchange.access_token.expose(), "access-sandbox-1");
+        assert_eq!(exchange.item_id, "item-1");
+        assert_eq!(format!("{:?}", exchange.access_token), "Secret([redacted])");
+    }
+
+    #[tokio::test]
+    async fn gets_accounts_with_balances_in_cents() {
+        let server = respond(
+            "/accounts/get",
+            json!({ "access_token": "access-sandbox-1" }),
+            ok(json!({
+                "accounts": [{
+                    "account_id": "acc-1",
+                    "name": "Plaid Credit Card",
+                    "official_name": null,
+                    "mask": "3333",
+                    "type": "credit",
+                    "subtype": "credit card",
+                    "balances": {
+                        "available": null,
+                        "current": 410.5,
+                        "limit": 2000,
+                        "iso_currency_code": "USD",
+                        "unofficial_currency_code": null
+                    }
+                }],
+                "item": {},
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let accounts = client
+            .get_accounts(&credentials(), &Secret::new("access-sandbox-1"))
+            .await
+            .unwrap();
+
+        let account = &accounts[0];
+        assert_eq!(account.account_type, "credit");
+        assert_eq!(account.mask.as_deref(), Some("3333"));
+        assert_eq!(account.balances.current_cents, Some(41_050));
+        assert_eq!(account.balances.limit_cents, Some(200_000));
+        assert_eq!(account.balances.available_cents, None);
+    }
+
+    #[tokio::test]
+    async fn first_sync_omits_the_cursor_and_parses_a_page() {
+        let server = respond(
+            "/transactions/sync",
+            json!({ "access_token": "access-sandbox-1", "count": 500 }),
+            ok(json!({
+                "added": [{
+                    "transaction_id": "txn-1",
+                    "account_id": "acc-1",
+                    "amount": 12.34,
+                    "iso_currency_code": "USD",
+                    "unofficial_currency_code": null,
+                    "date": "2026-12-01",
+                    "authorized_date": "2026-11-30",
+                    "name": "STARBUCKS 1234",
+                    "merchant_name": "Starbucks",
+                    "pending": false,
+                    "pending_transaction_id": "txn-0",
+                    "payment_channel": "in store",
+                    "personal_finance_category": {
+                        "primary": "FOOD_AND_DRINK",
+                        "detailed": "FOOD_AND_DRINK_COFFEE",
+                        "confidence_level": "VERY_HIGH",
+                        "version": "v2"
+                    },
+                    "location": {},
+                    "counterparties": []
+                }],
+                "modified": [],
+                "removed": [{ "transaction_id": "txn-0", "account_id": "acc-1" }],
+                "next_cursor": "cursor-2",
+                "has_more": true,
+                "transactions_update_status": "HISTORICAL_UPDATE_COMPLETE",
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let page = client
+            .sync_transactions(&credentials(), &Secret::new("access-sandbox-1"), None)
+            .await
+            .unwrap();
+
+        let transaction = &page.added[0];
+        assert_eq!(transaction.amount_cents, 1234);
+        assert_eq!(transaction.merchant_name.as_deref(), Some("Starbucks"));
+        assert_eq!(transaction.pending_transaction_id.as_deref(), Some("txn-0"));
+        assert_eq!(
+            transaction
+                .personal_finance_category
+                .as_ref()
+                .and_then(|category| category.primary.as_deref()),
+            Some("FOOD_AND_DRINK")
+        );
+        assert_eq!(page.removed[0].transaction_id, "txn-0");
+        assert_eq!(page.next_cursor, "cursor-2");
+        assert!(page.has_more);
+        assert_eq!(
+            page.transactions_update_status,
+            TransactionsUpdateStatus::HistoricalUpdateComplete
+        );
+    }
+
+    #[tokio::test]
+    async fn later_syncs_send_the_cursor() {
+        let server = respond(
+            "/transactions/sync",
+            json!({ "access_token": "access-sandbox-1", "cursor": "cursor-2", "count": 500 }),
+            ok(json!({
+                "added": [],
+                "modified": [],
+                "removed": [],
+                "next_cursor": "cursor-3",
+                "has_more": false,
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let page = client
+            .sync_transactions(
+                &credentials(),
+                &Secret::new("access-sandbox-1"),
+                Some("cursor-2"),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(page.next_cursor, "cursor-3");
+        assert_eq!(
+            page.transactions_update_status,
+            TransactionsUpdateStatus::Unknown
+        );
+    }
+
+    #[tokio::test]
+    async fn removes_items() {
+        let server = respond(
+            "/item/remove",
+            json!({ "access_token": "access-sandbox-1" }),
+            ok(json!({ "request_id": "req" })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+
+        client
+            .remove_item(&credentials(), &Secret::new("access-sandbox-1"))
+            .await
+            .unwrap();
+    }
+}

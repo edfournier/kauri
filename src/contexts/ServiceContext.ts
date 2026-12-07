@@ -7,6 +7,7 @@ import type {
     NewBudgetCategory,
     NewTransaction,
     PlaidCredentialsInput,
+    PlaidLinkToken,
     PlaidSettings,
     SyncResult,
 } from "../gen/bindings";
@@ -40,6 +41,7 @@ export interface PlaidService {
     getSettings(): Promise<PlaidSettings>;
     saveCredentials(credentials: PlaidCredentialsInput): Promise<PlaidSettings>;
     clearCredentials(): Promise<void>;
+    createLinkToken(): Promise<PlaidLinkToken>;
 }
 
 export const ServiceContext = createContext<Services | null>(null);

@@ -1,7 +1,8 @@
 import type { PlaidService } from "../../contexts/ServiceContext";
-import type { PlaidCredentialMode, PlaidCredentialsInput, PlaidSettings } from "../../gen/bindings";
+import type { PlaidCredentialMode, PlaidCredentialsInput, PlaidLinkToken, PlaidSettings } from "../../gen/bindings";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
+const linkTokenLifetimeMs = 4 * 60 * 60 * 1000;
 
 export class StubPlaidService implements PlaidService {
     private credentials: PlaidCredentialsInput | null = null;
@@ -44,6 +45,20 @@ export class StubPlaidService implements PlaidService {
         await pause();
         this.ensureByok();
         this.credentials = null;
+    }
+
+    async createLinkToken(): Promise<PlaidLinkToken> {
+        await pause();
+
+        const environment = this.mode === "managed" ? "sandbox" : this.credentials?.environment;
+        if (!environment) {
+            throw new Error("Add your Plaid keys in Settings first.");
+        }
+
+        return {
+            linkToken: `link-${environment}-stub-${crypto.randomUUID()}`,
+            expiration: new Date(Date.now() + linkTokenLifetimeMs).toISOString(),
+        };
     }
 
     private ensureByok() {

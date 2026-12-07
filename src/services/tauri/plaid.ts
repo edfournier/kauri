@@ -15,4 +15,8 @@ export class TauriPlaidService implements PlaidService {
     async clearCredentials() {
         await call(commands.clearPlaidCredentials());
     }
+
+    createLinkToken() {
+        return call(commands.createPlaidLinkToken());
+    }
 }
