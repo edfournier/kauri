@@ -1,7 +1,9 @@
+mod banks;
 mod budget;
 mod plaid;
 mod transactions;
 
+pub use banks::{BankAccount, BankAccountType, BankConnection, BankConnectionStatus};
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory};
 pub use plaid::{
     PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkToken, PlaidSettings,

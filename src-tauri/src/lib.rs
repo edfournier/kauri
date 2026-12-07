@@ -12,7 +12,8 @@ pub use plaid::*;
 pub use secrets::{EnvSecretStore, KeyringSecretStore, Secret, SecretKey, SecretStore};
 pub use service::{BudgetService, PlaidCredentialSource, PlaidService, TransactionService};
 pub use store::{
-    CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore, TransactionStore,
+    BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore,
+    TransactionStore,
 };
 
 use std::sync::Arc;

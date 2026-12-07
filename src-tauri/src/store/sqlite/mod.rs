@@ -1,3 +1,4 @@
+mod bank_connections;
 mod categories;
 mod plans;
 mod settings;
@@ -8,10 +9,14 @@ use std::path::Path;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
 
-use crate::AppResult;
+use crate::{AppError, AppResult};
 
 pub struct SqliteStore {
     pool: SqlitePool,
+}
+
+fn parsed<T>(text: &str, parse: fn(&str) -> Option<T>, column: &str) -> AppResult<T> {
+    parse(text).ok_or_else(|| AppError::internal(format!("unknown {column} value: {text}")))
 }
 
 impl SqliteStore {

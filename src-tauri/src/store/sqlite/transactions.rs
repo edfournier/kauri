@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 
-use super::SqliteStore;
+use super::{parsed, SqliteStore};
 use crate::store::TransactionStore;
 use crate::{
-    AppError, AppResult, FinanceTransaction, TransactionKind, TransactionQuery, TransactionSource,
+    AppResult, FinanceTransaction, TransactionKind, TransactionQuery, TransactionSource,
     TransactionStatus,
 };
 
@@ -55,10 +55,6 @@ type TransactionRow = (
     String,
     String,
 );
-
-fn parsed<T>(text: &str, parse: fn(&str) -> Option<T>, column: &str) -> AppResult<T> {
-    parse(text).ok_or_else(|| AppError::internal(format!("unknown {column} value: {text}")))
-}
 
 fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
     let (

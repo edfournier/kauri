@@ -36,3 +36,31 @@ CREATE TABLE settings (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL
 );
+
+CREATE TABLE bank_connections (
+    id TEXT PRIMARY KEY NOT NULL,
+    plaid_item_id TEXT NOT NULL UNIQUE,
+    plaid_environment TEXT NOT NULL CHECK (plaid_environment IN ('sandbox', 'production')),
+    institution_id TEXT,
+    institution_name TEXT,
+    status TEXT NOT NULL CHECK (status IN ('connected', 'reconnect_required')),
+    sync_cursor TEXT,
+    created_at TEXT NOT NULL,
+    last_synced_at TEXT
+);
+
+CREATE TABLE bank_accounts (
+    id TEXT PRIMARY KEY NOT NULL,
+    connection_id TEXT NOT NULL REFERENCES bank_connections (id) ON DELETE CASCADE,
+    plaid_account_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    official_name TEXT,
+    mask TEXT,
+    account_type TEXT NOT NULL CHECK (account_type IN ('depository', 'credit', 'loan', 'investment', 'other')),
+    subtype TEXT,
+    current_balance_cents INTEGER,
+    available_balance_cents INTEGER,
+    limit_cents INTEGER,
+    iso_currency_code TEXT,
+    UNIQUE (connection_id, plaid_account_id)
+);

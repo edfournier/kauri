@@ -5,7 +5,17 @@ pub use sqlite::SqliteStore;
 use async_trait::async_trait;
 
 use crate::error::AppResult;
-use crate::models::{BudgetCategory, FinanceTransaction, MonthlyPlan, TransactionQuery};
+use crate::models::{
+    BankConnection, BudgetCategory, FinanceTransaction, MonthlyPlan, TransactionQuery,
+};
+
+#[async_trait]
+pub trait BankConnectionStore: Send + Sync {
+    async fn list_bank_connections(&self) -> AppResult<Vec<BankConnection>>;
+    async fn find_bank_connection(&self, id: &str) -> AppResult<Option<BankConnection>>;
+    async fn insert_bank_connection(&self, connection: &BankConnection) -> AppResult<()>;
+    async fn delete_bank_connection(&self, id: &str) -> AppResult<bool>;
+}
 
 #[async_trait]
 pub trait CategoryStore: Send + Sync {
