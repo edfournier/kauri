@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { usePlaidLink } from "react-plaid-link";
 import { ChevronDown, Plus } from "lucide-react";
 import type { BankAccount, BankAccountType, BankConnection } from "../../gen/bindings";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { formatMoney } from "../../domain/transactions";
 import { useBankConnections, useBankMutations } from "../../hooks/use-banks";
 
@@ -185,43 +186,39 @@ function DisconnectBank({ connection, onNotice }: ConnectionCardProps) {
 
     function confirmDisconnect() {
         disconnect.mutate(connection.id, {
-            onSuccess: (result) =>
+            onSuccess: (result) => {
+                setConfirming(false);
                 onNotice(
                     result.removedFromPlaid
                         ? `Disconnected ${name}`
                         : `Disconnected ${name}. Plaid may still list it in your dashboard.`,
-                ),
+                );
+            },
         });
     }
 
     return (
-        <div className="mt-2 flex flex-col items-end gap-2 border-t border-stone-100 pt-3">
-            <div className="flex flex-wrap items-center justify-end gap-2">
-                {confirming ? (
-                    <>
-                        <span className="text-sm text-stone-600">Disconnect {name}?</span>
-                        <button type="button" onClick={() => setConfirming(false)} className="button-secondary">
-                            Keep
-                        </button>
-                        <button
-                            type="button"
-                            onClick={confirmDisconnect}
-                            disabled={disconnect.isPending}
-                            className="rounded-full bg-rose-800 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-rose-700 disabled:opacity-50"
-                        >
-                            {disconnect.isPending ? "Disconnecting…" : "Disconnect"}
-                        </button>
-                    </>
-                ) : (
-                    <button type="button" onClick={() => setConfirming(true)} className="button-secondary">
-                        Disconnect
-                    </button>
-                )}
-            </div>
-            {disconnect.error && (
-                <p role="alert" className="text-xs text-rose-700">
-                    {errorMessage(disconnect.error)}
-                </p>
+        <div className="mt-2 flex justify-end border-t border-stone-100 pt-3">
+            <button type="button" onClick={() => setConfirming(true)} className="button-secondary">
+                Disconnect
+            </button>
+
+            {confirming && (
+                <ConfirmDialog
+                    title={`Disconnect ${name}?`}
+                    confirmLabel="Disconnect"
+                    pendingLabel="Disconnecting…"
+                    destructive
+                    pending={disconnect.isPending}
+                    error={errorMessage(disconnect.error)}
+                    onConfirm={confirmDisconnect}
+                    onCancel={() => {
+                        setConfirming(false);
+                        disconnect.reset();
+                    }}
+                >
+                    Kauri will stop importing from its accounts and remove them from this list.
+                </ConfirmDialog>
             )}
         </div>
     );

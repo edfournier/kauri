@@ -2,7 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { budgetKeys } from "./use-budget";
 import { transactionKeys } from "./use-transactions";
 import { useServices } from "./use-services";
-import type { BudgetCategoryUpdate, NewBudgetCategory } from "../gen/bindings";
+import type { NewBudgetCategory } from "../gen/bindings";
+
+export type CategoryChanges = {
+    renames: { categoryId: string; name: string }[];
+    deletions: string[];
+};
 
 export const categoryKeys = {
     all: ["categories"] as const,
@@ -33,16 +38,17 @@ export function useCategoryMutations() {
         onSuccess: refreshCategories,
     });
 
-    const update = useMutation({
-        mutationFn: ({ categoryId, changes }: { categoryId: string; changes: BudgetCategoryUpdate }) =>
-            budgets.updateCategory(categoryId, changes),
-        onSuccess: refreshCategories,
+    const saveChanges = useMutation({
+        mutationFn: async ({ renames, deletions }: CategoryChanges) => {
+            for (const { categoryId, name } of renames) {
+                await budgets.updateCategory(categoryId, { name });
+            }
+            for (const categoryId of deletions) {
+                await budgets.deleteCategory(categoryId);
+            }
+        },
+        onSettled: refreshCategories,
     });
 
-    const remove = useMutation({
-        mutationFn: (categoryId: string) => budgets.deleteCategory(categoryId),
-        onSuccess: refreshCategories,
-    });
-
-    return { create, update, remove };
+    return { create, saveChanges };
 }

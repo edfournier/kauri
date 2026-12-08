@@ -2,10 +2,10 @@ import { useMemo, useState } from "react";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { FilterPanel } from "../../components/ui/FilterPanel";
 import { Toast } from "../../components/ui/Toast";
-import type { BudgetCategoryUpdate } from "../../gen/bindings";
 import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budget";
 import { currentMonth } from "../../domain/transactions";
 import { useCategories, useCategoryMutations } from "../../hooks/use-categories";
+import type { CategoryChanges } from "../../hooks/use-categories";
 import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budget";
 import { useTransactions } from "../../hooks/use-transactions";
 import { MonthlyBudgetTable } from "./MonthlyBudgetTable";
@@ -54,14 +54,18 @@ export function BudgetPage() {
         );
     }
 
-    function updateCategory(categoryId: string, changes: BudgetCategoryUpdate) {
-        categoryMutations.update.mutate({ categoryId, changes }, { onSuccess: () => setToast("Category updated") });
+    function saveCategoryChanges(changes: CategoryChanges) {
+        categoryMutations.saveChanges.mutate(changes, {
+            onSuccess: () => {
+                setCategoryManagerOpen(false);
+                setToast("Categories saved");
+            },
+        });
     }
 
-    function deleteCategory(categoryId: string) {
-        categoryMutations.remove.mutate(categoryId, {
-            onSuccess: () => setToast("Category deleted"),
-        });
+    function closeCategoryManager() {
+        setCategoryManagerOpen(false);
+        categoryMutations.saveChanges.reset();
     }
 
     const error =
@@ -69,8 +73,6 @@ export function BudgetPage() {
         monthlyPlan.error ??
         transactions.error ??
         categoryMutations.create.error ??
-        categoryMutations.update.error ??
-        categoryMutations.remove.error ??
         budgetMutations.setPlannedIncome.error ??
         budgetMutations.setCategoryPlan.error;
 
@@ -147,17 +149,10 @@ export function BudgetPage() {
             {categoryManagerOpen && (
                 <CategoryManagerDialog
                     categories={categories.data ?? []}
-                    saving={categoryMutations.update.isPending || categoryMutations.remove.isPending}
-                    error={
-                        categoryMutations.update.error instanceof Error
-                            ? categoryMutations.update.error.message
-                            : categoryMutations.remove.error instanceof Error
-                              ? categoryMutations.remove.error.message
-                              : undefined
-                    }
-                    onClose={() => setCategoryManagerOpen(false)}
-                    onUpdate={updateCategory}
-                    onDelete={deleteCategory}
+                    saving={categoryMutations.saveChanges.isPending}
+                    error={categoryMutations.saveChanges.error?.message}
+                    onClose={closeCategoryManager}
+                    onSave={saveCategoryChanges}
                 />
             )}
             {toast && <Toast message={toast} onClose={() => setToast("")} />}

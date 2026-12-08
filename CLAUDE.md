@@ -55,7 +55,7 @@ There is no frontend test framework yet.
 - **Server state** is TanStack Query via `src/hooks/use-*.ts`, which wrap the services and export query-key factories (e.g. `transactionKeys`). Mutations invalidate by key prefix. The transaction `updateCategory` mutation in `use-transactions.ts` also does an optimistic update with rollback; category mutations also invalidate the transaction and budget caches because deleting a category clears it from transactions.
 - **Client state:** Zustand only for transaction page filters (`features/transactions/transaction-store.ts`).
 - **Domain logic** (types, money in integer cents, budget calculations) lives in `src/domain/`, separate from components.
-- **UI:** feature folders under `src/features/{budget,transactions,settings}` and shared primitives in `src/components/ui`. Routing is TanStack Router with code-based routes in `src/router.tsx`; `App.tsx` is the root layout (sidebar + `<Outlet />`). `main.tsx` uses hash history under Tauri and browser history on the web.
+- **UI:** feature folders under `src/features/{budget,transactions,settings}` and shared primitives in `src/components/ui`. Routing is TanStack Router with code-based routes in `src/router.tsx`; `App.tsx` is the root layout (sidebar + `<Outlet />`). `main.tsx` uses hash history under Tauri and browser history on the web. For confirmations, prefer a `ConfirmDialog` (`components/ui`) over swapping buttons in place. Editors that already open in a `Modal`, like Manage categories, generally work best with a single Save button and no extra confirmations.
 
 ## Conventions
 
