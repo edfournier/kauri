@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import type {
     BankConnection,
+    BankDisconnection,
     BudgetCategory,
     BudgetCategoryUpdate,
     FinanceTransaction,
@@ -50,6 +51,7 @@ export interface BankService {
     listConnections(): Promise<BankConnection[]>;
     createLinkToken(): Promise<PlaidLinkToken>;
     connectBank(link: PlaidLinkSuccess): Promise<BankConnection>;
+    disconnectBank(id: string): Promise<BankDisconnection>;
 }
 
 export const ServiceContext = createContext<Services | null>(null);

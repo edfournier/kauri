@@ -1,5 +1,5 @@
 import type { BankService } from "../../contexts/ServiceContext";
-import type { BankConnection, PlaidLinkSuccess, PlaidLinkToken } from "../../gen/bindings";
+import type { BankConnection, BankDisconnection, PlaidLinkSuccess, PlaidLinkToken } from "../../gen/bindings";
 import type { StubPlaidService } from "./plaid";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
@@ -67,6 +67,16 @@ export class StubBankService implements BankService {
 
         this.connections.push(connection);
         return connection;
+    }
+
+    async disconnectBank(id: string): Promise<BankDisconnection> {
+        await pause();
+        if (!this.connections.some((connection) => connection.id === id)) {
+            throw new Error("That bank is no longer connected.");
+        }
+
+        this.connections = this.connections.filter((connection) => connection.id !== id);
+        return { removedFromPlaid: true };
     }
 
     private requireEnvironment() {

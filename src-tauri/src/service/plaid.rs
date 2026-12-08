@@ -241,6 +241,8 @@ pub(super) mod fake {
         pub exchanged_public_tokens: Mutex<Vec<String>>,
         pub accounts_fail: AtomicBool,
         pub removed_access_tokens: Mutex<Vec<String>>,
+        pub remove_finds_no_item: AtomicBool,
+        pub remove_unreachable: AtomicBool,
     }
 
     pub fn keyring() -> Arc<KeyringSecretStore> {
@@ -370,6 +372,19 @@ pub(super) mod fake {
             _credentials: &PlaidCredentials,
             access_token: &Secret,
         ) -> PlaidResult<()> {
+            if self.remove_unreachable.load(Ordering::SeqCst) {
+                return Err(PlaidError::Transport("connection reset".into()));
+            }
+            if self.remove_finds_no_item.load(Ordering::SeqCst) {
+                return Err(PlaidError::Api(PlaidApiError {
+                    error_type: "ITEM_ERROR".into(),
+                    error_code: "ITEM_NOT_FOUND".into(),
+                    error_message: "the requested item was not found".into(),
+                    display_message: None,
+                    request_id: None,
+                }));
+            }
+
             self.removed_access_tokens
                 .lock()
                 .unwrap()

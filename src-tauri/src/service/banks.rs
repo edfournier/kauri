@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::plaid::{country_codes, plaid_error, PlaidCredentialSource};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    BankAccount, BankAccountType, BankConnection, BankConnectionStatus, PlaidLinkSuccess,
-    PlaidLinkToken,
+    BankAccount, BankAccountType, BankConnection, BankConnectionStatus, BankDisconnection,
+    PlaidLinkSuccess, PlaidLinkToken,
 };
 use crate::plaid::{
     LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentials, PlaidProduct, PublicTokenExchange,
@@ -135,6 +135,44 @@ impl BankService {
                 }
                 Err(error)
             }
+        }
+    }
+
+    pub async fn disconnect_bank(&self, id: &str) -> AppResult<BankDisconnection> {
+        let Some(connection) = self.connections.find_bank_connection(id).await? else {
+            return Err(AppError::new("That bank is no longer connected."));
+        };
+
+        let token_key = SecretKey::plaid_access_token(&connection.id);
+        let removed_from_plaid = self.remove_plaid_item(&connection, &token_key).await?;
+
+        self.tokens.delete(&token_key).await?;
+        self.connections
+            .delete_bank_connection(&connection.id)
+            .await?;
+
+        Ok(BankDisconnection { removed_from_plaid })
+    }
+
+    async fn remove_plaid_item(
+        &self,
+        connection: &BankConnection,
+        token_key: &SecretKey,
+    ) -> AppResult<bool> {
+        let credentials = self.source.credentials().await?;
+        let access_token = self.tokens.get(token_key).await?;
+
+        let (Some(credentials), Some(access_token)) = (credentials, access_token) else {
+            return Ok(false);
+        };
+        if credentials.environment != connection.environment {
+            return Ok(false);
+        }
+
+        match self.api.remove_item(&credentials, &access_token).await {
+            Ok(()) => Ok(true),
+            Err(error) if error.is_item_gone() => Ok(true),
+            Err(error) => Err(plaid_error(error)),
         }
     }
 
@@ -455,5 +493,142 @@ mod tests {
             .unwrap();
 
         assert_eq!(service.list_connections().await.unwrap(), [connection]);
+    }
+
+    async fn token_for(
+        secrets: &KeyringSecretStore,
+        connection: &BankConnection,
+    ) -> Option<String> {
+        secrets
+            .get(&SecretKey::plaid_access_token(&connection.id))
+            .await
+            .unwrap()
+            .map(|token| token.expose().to_string())
+    }
+
+    #[tokio::test]
+    async fn disconnecting_removes_the_plaid_item_token_and_bank() {
+        let Banks {
+            service,
+            api,
+            secrets,
+            store,
+            ..
+        } = configured().await;
+        let connection = service
+            .connect_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+
+        let result = service.disconnect_bank(&connection.id).await.unwrap();
+
+        assert!(result.removed_from_plaid);
+        assert_eq!(
+            *api.removed_access_tokens.lock().unwrap(),
+            ["access-sandbox-1"]
+        );
+        assert!(token_for(&secrets, &connection).await.is_none());
+        assert!(store.list_bank_connections().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn disconnecting_an_unknown_bank_is_an_error() {
+        let Banks { service, .. } = configured().await;
+
+        let error = service.disconnect_bank("missing").await.unwrap_err();
+
+        assert!(error.message.contains("no longer connected"));
+    }
+
+    #[tokio::test]
+    async fn unreachable_plaid_keeps_the_bank_so_it_can_be_retried() {
+        let Banks {
+            service,
+            api,
+            secrets,
+            store,
+            ..
+        } = configured().await;
+        let connection = service
+            .connect_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+        api.remove_unreachable.store(true, Ordering::SeqCst);
+
+        assert!(service.disconnect_bank(&connection.id).await.is_err());
+
+        assert!(token_for(&secrets, &connection).await.is_some());
+        assert_eq!(store.list_bank_connections().await.unwrap(), [connection]);
+    }
+
+    #[tokio::test]
+    async fn bank_already_gone_at_plaid_is_removed_locally() {
+        let Banks {
+            service,
+            api,
+            store,
+            ..
+        } = configured().await;
+        let connection = service
+            .connect_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+        api.remove_finds_no_item.store(true, Ordering::SeqCst);
+
+        let result = service.disconnect_bank(&connection.id).await.unwrap();
+
+        assert!(result.removed_from_plaid);
+        assert!(store.list_bank_connections().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_keys_the_bank_is_removed_locally_only() {
+        let Banks {
+            service,
+            keys,
+            api,
+            secrets,
+            store,
+        } = configured().await;
+        let connection = service
+            .connect_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+        keys.clear_credentials().await.unwrap();
+
+        let result = service.disconnect_bank(&connection.id).await.unwrap();
+
+        assert!(!result.removed_from_plaid);
+        assert!(api.removed_access_tokens.lock().unwrap().is_empty());
+        assert!(token_for(&secrets, &connection).await.is_none());
+        assert!(store.list_bank_connections().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn bank_from_another_environment_is_removed_locally_only() {
+        let Banks {
+            service,
+            keys,
+            api,
+            store,
+            ..
+        } = configured().await;
+        let connection = service
+            .connect_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+        keys.save_credentials(&PlaidCredentialsInput {
+            client_id: "client".into(),
+            secret: "production-secret".into(),
+            environment: PlaidEnvironment::Production,
+        })
+        .await
+        .unwrap();
+
+        let result = service.disconnect_bank(&connection.id).await.unwrap();
+
+        assert!(!result.removed_from_plaid);
+        assert!(api.removed_access_tokens.lock().unwrap().is_empty());
+        assert!(store.list_bank_connections().await.unwrap().is_empty());
     }
 }
