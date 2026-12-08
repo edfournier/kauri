@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { KeyRound, Landmark } from "lucide-react";
 import type { PlaidSettings } from "../../gen/bindings";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { usePlaidMutations } from "../../hooks/use-plaid";
 import { BankConnections } from "./BankConnections";
 import { PlaidCredentialsForm } from "./PlaidCredentialsForm";
@@ -118,39 +119,33 @@ function ByokPlaidSettings({ settings, onNotice }: PlaidSettingsSectionProps) {
                 )}
             </dl>
 
-            {mutations.clear.error && (
-                <p role="alert" className="text-xs text-rose-700">
-                    {errorMessage(mutations.clear.error)}
-                </p>
-            )}
-
             <div className="flex flex-wrap justify-end gap-2">
-                {confirmingRemoval ? (
-                    <>
-                        <span className="self-center text-sm text-stone-600">Remove your Plaid keys?</span>
-                        <button type="button" onClick={() => setConfirmingRemoval(false)} className="button-secondary">
-                            Keep
-                        </button>
-                        <button
-                            type="button"
-                            onClick={removeKeys}
-                            disabled={mutations.clear.isPending}
-                            className="rounded-full bg-rose-800 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-rose-700 disabled:opacity-50"
-                        >
-                            Remove keys
-                        </button>
-                    </>
-                ) : (
-                    <>
-                        <button type="button" onClick={() => setConfirmingRemoval(true)} className="button-secondary">
-                            Remove keys
-                        </button>
-                        <button type="button" onClick={() => setEditing(true)} className="button-primary">
-                            Replace keys
-                        </button>
-                    </>
-                )}
+                <button type="button" onClick={() => setConfirmingRemoval(true)} className="button-secondary">
+                    Remove keys
+                </button>
+                <button type="button" onClick={() => setEditing(true)} className="button-primary">
+                    Replace keys
+                </button>
             </div>
+
+            {confirmingRemoval && (
+                <ConfirmDialog
+                    title="Remove Plaid keys?"
+                    confirmLabel="Remove keys"
+                    pendingLabel="Removing…"
+                    destructive
+                    pending={mutations.clear.isPending}
+                    error={errorMessage(mutations.clear.error)}
+                    onConfirm={removeKeys}
+                    onCancel={() => {
+                        setConfirmingRemoval(false);
+                        mutations.clear.reset();
+                    }}
+                >
+                    Kauri won&apos;t be able to connect or sync banks until you add keys again. Connected banks stay
+                    listed.
+                </ConfirmDialog>
+            )}
         </div>
     );
 }

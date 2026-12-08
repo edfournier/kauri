@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { BudgetCategory, BudgetCategoryUpdate } from "../../gen/bindings";
+import { Undo2, X } from "lucide-react";
+import type { BudgetCategory } from "../../gen/bindings";
+import type { CategoryChanges } from "../../hooks/use-categories";
 import { Modal } from "../../components/ui/Modal";
 
 type CategoryManagerDialogProps = {
@@ -7,110 +9,105 @@ type CategoryManagerDialogProps = {
     saving: boolean;
     error?: string;
     onClose: () => void;
-    onUpdate: (categoryId: string, changes: BudgetCategoryUpdate) => void;
-    onDelete: (categoryId: string) => void;
+    onSave: (changes: CategoryChanges) => void;
 };
 
-type CategoryEditorRowProps = {
-    category: BudgetCategory;
-    saving: boolean;
-    onUpdate: CategoryManagerDialogProps["onUpdate"];
-    onDelete: CategoryManagerDialogProps["onDelete"];
-};
+export function CategoryManagerDialog({ categories, saving, error, onClose, onSave }: CategoryManagerDialogProps) {
+    const [names, setNames] = useState<Record<string, string>>({});
+    const [deleted, setDeleted] = useState<Set<string>>(new Set());
 
-function CategoryEditorRow({ category, saving, onUpdate, onDelete }: CategoryEditorRowProps) {
-    const [name, setName] = useState(category.name);
-    const [confirmDelete, setConfirmDelete] = useState(false);
-    const changed = name.trim() !== category.name;
+    const nameOf = (category: BudgetCategory) => names[category.id] ?? category.name;
+    const kept = categories.filter((category) => !deleted.has(category.id));
+    const renames = kept
+        .filter((category) => nameOf(category).trim() !== category.name)
+        .map((category) => ({ categoryId: category.id, name: nameOf(category).trim() }));
+    const deletions = categories.filter((category) => deleted.has(category.id)).map((category) => category.id);
 
-    return (
-        <li className="flex flex-wrap items-center gap-3 py-1.5">
-            <input
-                aria-label={`${category.name} category name`}
-                value={name}
-                maxLength={40}
-                onChange={(event) => setName(event.target.value)}
-                className="form-input min-w-40 flex-1"
-            />
-            {confirmDelete ? (
-                <div className="flex items-center gap-2 text-xs">
-                    <span className="text-rose-700">Delete category?</span>
-                    <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => onDelete(category.id)}
-                        className="font-semibold text-rose-700 hover:text-rose-900 disabled:opacity-50"
-                    >
-                        Confirm
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setConfirmDelete(false)}
-                        className="text-stone-500 hover:text-stone-800"
-                    >
-                        Cancel
-                    </button>
-                </div>
-            ) : (
-                <div className="flex items-center gap-3">
-                    <button
-                        type="button"
-                        disabled={saving || !changed || !name.trim()}
-                        onClick={() => onUpdate(category.id, { name: name.trim() })}
-                        className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 disabled:opacity-40"
-                    >
-                        Save
-                    </button>
-                    <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => setConfirmDelete(true)}
-                        className="text-xs font-medium text-rose-700 hover:text-rose-900 disabled:opacity-50"
-                    >
-                        Delete
-                    </button>
-                </div>
-            )}
-        </li>
-    );
-}
+    const hasBlankName = renames.some((rename) => !rename.name);
+    const hasChanges = renames.length > 0 || deletions.length > 0;
 
-export function CategoryManagerDialog({
-    categories,
-    saving,
-    error,
-    onClose,
-    onUpdate,
-    onDelete,
-}: CategoryManagerDialogProps) {
+    function toggleDeleted(categoryId: string) {
+        setDeleted((current) => {
+            const next = new Set(current);
+            if (!next.delete(categoryId)) {
+                next.add(categoryId);
+            }
+            return next;
+        });
+    }
+
     return (
         <Modal title="Manage categories" onClose={onClose}>
-            <p className="mb-4 text-sm text-stone-500">Edit category names, or remove categories you no longer use.</p>
+            <p className="mb-4 text-sm text-stone-500">
+                Rename categories or remove ones you no longer use. Removed categories are cleared from their
+                transactions.
+            </p>
+
             {error && (
                 <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
                     {error}
                 </p>
             )}
+
             {categories.length > 0 ? (
                 <ul className="max-h-[60vh] space-y-2 overflow-y-auto pr-3">
-                    {categories.map((category) => (
-                        <CategoryEditorRow
-                            key={category.id}
-                            category={category}
-                            saving={saving}
-                            onUpdate={onUpdate}
-                            onDelete={onDelete}
-                        />
-                    ))}
+                    {categories.map((category) =>
+                        deleted.has(category.id) ? (
+                            <li key={category.id} className="flex items-center gap-3 py-1.5">
+                                <span className="min-w-40 flex-1 px-3 text-sm text-stone-400 line-through">
+                                    {category.name}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => toggleDeleted(category.id)}
+                                    className="flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
+                                >
+                                    <Undo2 aria-hidden="true" className="size-3.5" />
+                                    Undo
+                                </button>
+                            </li>
+                        ) : (
+                            <li key={category.id} className="flex items-center gap-3 py-1.5">
+                                <input
+                                    aria-label={`${category.name} category name`}
+                                    value={nameOf(category)}
+                                    maxLength={40}
+                                    onChange={(event) =>
+                                        setNames((current) => ({ ...current, [category.id]: event.target.value }))
+                                    }
+                                    className="form-input min-w-40 flex-1"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => toggleDeleted(category.id)}
+                                    aria-label={`Remove ${category.name}`}
+                                    className="rounded-full p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-700"
+                                >
+                                    <X aria-hidden="true" className="size-4" />
+                                </button>
+                            </li>
+                        ),
+                    )}
                 </ul>
             ) : (
                 <p className="rounded-xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-500">
                     No categories yet.
                 </p>
             )}
-            <div className="mt-4 flex justify-end">
-                <button type="button" onClick={onClose} className="button-secondary">
-                    Done
+
+            {hasBlankName && <p className="mt-3 text-xs text-rose-700">Category names can&apos;t be blank.</p>}
+
+            <div className="mt-6 flex justify-end gap-2">
+                <button type="button" onClick={onClose} disabled={saving} className="button-secondary">
+                    Cancel
+                </button>
+                <button
+                    type="button"
+                    onClick={() => onSave({ renames, deletions })}
+                    disabled={saving || !hasChanges || hasBlankName}
+                    className="button-primary disabled:opacity-50"
+                >
+                    {saving ? "Saving…" : "Save"}
                 </button>
             </div>
         </Modal>
