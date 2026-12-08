@@ -15,10 +15,10 @@ impl EnvSecretStore {
     }
 
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
-        let values = SecretKey::ALL
+        let values = ENV_KEYS
             .into_iter()
-            .filter_map(|key| {
-                let value = lookup(env_var(key))?;
+            .filter_map(|(key, name)| {
+                let value = lookup(name)?;
                 (!value.trim().is_empty()).then_some((key, value))
             })
             .collect();
@@ -27,12 +27,10 @@ impl EnvSecretStore {
     }
 }
 
-fn env_var(key: SecretKey) -> &'static str {
-    match key {
-        SecretKey::PlaidClientId => "KAURI_PLAID_CLIENT_ID",
-        SecretKey::PlaidSecret => "KAURI_PLAID_SECRET",
-    }
-}
+const ENV_KEYS: [(SecretKey, &str); 2] = [
+    (SecretKey::PlaidClientId, "KAURI_PLAID_CLIENT_ID"),
+    (SecretKey::PlaidSecret, "KAURI_PLAID_SECRET"),
+];
 
 fn read_only() -> AppError {
     AppError::new("This setting is configured on the server and can't be changed here.")
@@ -40,15 +38,15 @@ fn read_only() -> AppError {
 
 #[async_trait]
 impl SecretStore for EnvSecretStore {
-    async fn get(&self, key: SecretKey) -> AppResult<Option<Secret>> {
-        Ok(self.values.get(&key).map(Secret::new))
+    async fn get(&self, key: &SecretKey) -> AppResult<Option<Secret>> {
+        Ok(self.values.get(key).map(Secret::new))
     }
 
-    async fn set(&self, _key: SecretKey, _secret: &Secret) -> AppResult<()> {
+    async fn set(&self, _key: &SecretKey, _secret: &Secret) -> AppResult<()> {
         Err(read_only())
     }
 
-    async fn delete(&self, _key: SecretKey) -> AppResult<bool> {
+    async fn delete(&self, _key: &SecretKey) -> AppResult<bool> {
         Err(read_only())
     }
 }
@@ -73,8 +71,8 @@ mod tests {
             ("KAURI_PLAID_SECRET", "sandbox-secret"),
         ]);
 
-        let client_id = store.get(SecretKey::PlaidClientId).await.unwrap().unwrap();
-        let secret = store.get(SecretKey::PlaidSecret).await.unwrap().unwrap();
+        let client_id = store.get(&SecretKey::PlaidClientId).await.unwrap().unwrap();
+        let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
 
         assert_eq!(client_id.expose(), "client-id");
         assert_eq!(secret.expose(), "sandbox-secret");
@@ -84,8 +82,12 @@ mod tests {
     async fn missing_or_blank_variables_read_as_none() {
         let store = store(&[("KAURI_PLAID_SECRET", "  ")]);
 
-        assert!(store.get(SecretKey::PlaidClientId).await.unwrap().is_none());
-        assert!(store.get(SecretKey::PlaidSecret).await.unwrap().is_none());
+        assert!(store
+            .get(&SecretKey::PlaidClientId)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store.get(&SecretKey::PlaidSecret).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -93,12 +95,12 @@ mod tests {
         let store = store(&[("KAURI_PLAID_SECRET", "sandbox-secret")]);
 
         assert!(store
-            .set(SecretKey::PlaidSecret, &Secret::new("other"))
+            .set(&SecretKey::PlaidSecret, &Secret::new("other"))
             .await
             .is_err());
-        assert!(store.delete(SecretKey::PlaidSecret).await.is_err());
+        assert!(store.delete(&SecretKey::PlaidSecret).await.is_err());
 
-        let secret = store.get(SecretKey::PlaidSecret).await.unwrap().unwrap();
+        let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
         assert_eq!(secret.expose(), "sandbox-secret");
     }
 }

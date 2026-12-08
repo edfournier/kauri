@@ -4,9 +4,11 @@ import { isTauri } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserHistory, createHashHistory, RouterProvider } from "@tanstack/react-router";
 import { createAppRouter } from "./router";
+import { StubBankService } from "./services/stub/banks";
 import { StubBudgetService } from "./services/stub/budget";
 import { StubPlaidService } from "./services/stub/plaid";
 import { StubTransactionService } from "./services/stub/transactions";
+import { TauriBankService } from "./services/tauri/banks";
 import { TauriBudgetService } from "./services/tauri/budget";
 import { TauriPlaidService } from "./services/tauri/plaid";
 import { TauriTransactionService } from "./services/tauri/transactions";
@@ -27,17 +29,25 @@ const queryClient = new QueryClient({
     },
 });
 
+function stubServices(): Services {
+    const plaid = new StubPlaidService();
+
+    return {
+        transactions: new StubTransactionService(),
+        budgets: new StubBudgetService(),
+        plaid,
+        banks: new StubBankService(plaid),
+    };
+}
+
 const services: Services = isTauri()
     ? {
           transactions: new TauriTransactionService(),
           budgets: new TauriBudgetService(),
           plaid: new TauriPlaidService(),
+          banks: new TauriBankService(),
       }
-    : {
-          transactions: new StubTransactionService(),
-          budgets: new StubBudgetService(),
-          plaid: new StubPlaidService(),
-      };
+    : stubServices();
 
 const router = createAppRouter(isTauri() ? createHashHistory() : createBrowserHistory());
 

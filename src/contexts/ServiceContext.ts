@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type {
+    BankConnection,
     BudgetCategory,
     BudgetCategoryUpdate,
     FinanceTransaction,
@@ -7,6 +8,7 @@ import type {
     NewBudgetCategory,
     NewTransaction,
     PlaidCredentialsInput,
+    PlaidLinkSuccess,
     PlaidLinkToken,
     PlaidSettings,
     SyncResult,
@@ -17,6 +19,7 @@ export interface Services {
     transactions: TransactionService;
     budgets: BudgetService;
     plaid: PlaidService;
+    banks: BankService;
 }
 
 export interface TransactionService {
@@ -41,7 +44,11 @@ export interface PlaidService {
     getSettings(): Promise<PlaidSettings>;
     saveCredentials(credentials: PlaidCredentialsInput): Promise<PlaidSettings>;
     clearCredentials(): Promise<void>;
+}
+
+export interface BankService {
     createLinkToken(): Promise<PlaidLinkToken>;
+    connectBank(link: PlaidLinkSuccess): Promise<BankConnection>;
 }
 
 export const ServiceContext = createContext<Services | null>(null);
