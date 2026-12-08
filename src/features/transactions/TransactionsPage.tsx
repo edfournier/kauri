@@ -64,8 +64,8 @@ export function TransactionsPage() {
         });
     }
 
-    function syncCreditCards() {
-        mutations.syncCreditCards.mutate(undefined, {
+    function syncTransactions() {
+        mutations.sync.mutate(undefined, {
             onSuccess: (result) => setToast(result.message),
         });
     }
@@ -75,22 +75,22 @@ export function TransactionsPage() {
         categoriesQuery.error ??
         mutations.create.error ??
         mutations.updateCategory.error ??
-        mutations.syncCreditCards.error;
+        mutations.sync.error;
 
     return (
         <main className="min-h-screen w-full px-3 py-5 text-stone-900 sm:px-5 lg:px-6 lg:py-8">
             <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <h1 className="mt-1 text-3xl font-semibold tracking-tight">Transactions</h1>
-                    <p className="mt-2 text-sm text-stone-500">Your manual entries and card activity in one place.</p>
+                    <p className="mt-2 text-sm text-stone-500">Your manual entries and bank activity in one place.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <button
-                        onClick={syncCreditCards}
-                        disabled={mutations.syncCreditCards.isPending}
+                        onClick={syncTransactions}
+                        disabled={mutations.sync.isPending}
                         className="button-secondary disabled:opacity-50"
                     >
-                        {mutations.syncCreditCards.isPending ? "Checking…" : "↻ Sync cards"}
+                        {mutations.sync.isPending ? "Syncing…" : "↻ Sync"}
                     </button>
                     <button onClick={() => setDialogOpen(true)} className="button-primary">
                         + Add transaction

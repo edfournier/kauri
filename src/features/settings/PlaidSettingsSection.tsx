@@ -29,7 +29,7 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
                 <div>
                     <h2 className="text-lg font-semibold text-stone-900">Bank connections</h2>
                     <p className="mt-1 text-sm text-stone-500">
-                        Kauri uses Plaid to import transactions from your banks and cards.
+                        Kauri uses Plaid to import transactions from your banks.
                     </p>
                 </div>
             </div>
