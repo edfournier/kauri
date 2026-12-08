@@ -44,6 +44,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_plaid_settings,
             commands::save_plaid_credentials,
             commands::clear_plaid_credentials,
+            commands::list_bank_connections,
             commands::create_plaid_link_token,
             commands::connect_bank,
         ])

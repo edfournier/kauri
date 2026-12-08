@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KeyRound, Landmark } from "lucide-react";
 import type { PlaidSettings } from "../../gen/bindings";
 import { usePlaidMutations } from "../../hooks/use-plaid";
+import { BankConnections } from "./BankConnections";
 import { PlaidCredentialsForm } from "./PlaidCredentialsForm";
 
 type PlaidSettingsSectionProps = {
@@ -38,6 +39,8 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
             ) : (
                 <ManagedPlaidSettings configured={settings.configured} />
             )}
+
+            <BankConnections canConnect={settings.configured} onNotice={onNotice} />
         </section>
     );
 }

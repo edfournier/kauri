@@ -4,6 +4,10 @@ import { commands } from "../../gen/bindings";
 import { call } from "./invoke";
 
 export class TauriBankService implements BankService {
+    listConnections() {
+        return call(commands.listBankConnections());
+    }
+
     createLinkToken() {
         return call(commands.createPlaidLinkToken());
     }
