@@ -47,3 +47,13 @@ pub struct PlaidLinkToken {
     pub link_token: String,
     pub expiration: String,
 }
+
+#[derive(Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaidLinkSuccess {
+    pub public_token: String,
+    #[serde(default)]
+    pub institution_id: Option<String>,
+    #[serde(default)]
+    pub institution_name: Option<String>,
+}

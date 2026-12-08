@@ -26,20 +26,20 @@ impl KeyringSecretStore {
         }
     }
 
-    fn entry(&self, key: SecretKey) -> AppResult<Entry> {
+    fn entry(&self, key: &SecretKey) -> AppResult<Entry> {
         let Some(store) = &self.store else {
             return Err(AppError::new(
                 "Secure credential storage isn't supported on this platform yet.",
             ));
         };
 
-        Entry::new_in_store(store, &self.service, key.name()).map_err(keyring_error)
+        Entry::new_in_store(store, &self.service, &key.name()).map_err(keyring_error)
     }
 }
 
 #[async_trait]
 impl SecretStore for KeyringSecretStore {
-    async fn get(&self, key: SecretKey) -> AppResult<Option<Secret>> {
+    async fn get(&self, key: &SecretKey) -> AppResult<Option<Secret>> {
         let entry = self.entry(key)?;
 
         match blocking(move || entry.get_password()).await? {
@@ -49,7 +49,7 @@ impl SecretStore for KeyringSecretStore {
         }
     }
 
-    async fn set(&self, key: SecretKey, secret: &Secret) -> AppResult<()> {
+    async fn set(&self, key: &SecretKey, secret: &Secret) -> AppResult<()> {
         let entry = self.entry(key)?;
         let value = secret.expose().to_string();
 
@@ -58,7 +58,7 @@ impl SecretStore for KeyringSecretStore {
             .map_err(keyring_error)
     }
 
-    async fn delete(&self, key: SecretKey) -> AppResult<bool> {
+    async fn delete(&self, key: &SecretKey) -> AppResult<bool> {
         let entry = self.entry(key)?;
 
         match blocking(move || entry.delete_credential()).await? {
@@ -125,7 +125,25 @@ mod tests {
     async fn missing_secret_reads_as_none() {
         let store = mock_store();
 
-        assert!(store.get(SecretKey::PlaidSecret).await.unwrap().is_none());
+        assert!(store.get(&SecretKey::PlaidSecret).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn access_tokens_are_stored_per_connection() {
+        let store = mock_store();
+        let first = SecretKey::plaid_access_token("connection-1");
+        let second = SecretKey::plaid_access_token("connection-2");
+
+        store
+            .set(&first, &Secret::new("access-sandbox-1"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            store.get(&first).await.unwrap().unwrap().expose(),
+            "access-sandbox-1"
+        );
+        assert!(store.get(&second).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -133,10 +151,10 @@ mod tests {
         let store = mock_store();
 
         store
-            .set(SecretKey::PlaidSecret, &Secret::new("sandbox-secret"))
+            .set(&SecretKey::PlaidSecret, &Secret::new("sandbox-secret"))
             .await
             .unwrap();
-        let secret = store.get(SecretKey::PlaidSecret).await.unwrap().unwrap();
+        let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
 
         assert_eq!(secret.expose(), "sandbox-secret");
     }
@@ -146,14 +164,14 @@ mod tests {
         let store = mock_store();
 
         store
-            .set(SecretKey::PlaidSecret, &Secret::new("old"))
+            .set(&SecretKey::PlaidSecret, &Secret::new("old"))
             .await
             .unwrap();
         store
-            .set(SecretKey::PlaidSecret, &Secret::new("new"))
+            .set(&SecretKey::PlaidSecret, &Secret::new("new"))
             .await
             .unwrap();
-        let secret = store.get(SecretKey::PlaidSecret).await.unwrap().unwrap();
+        let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
 
         assert_eq!(secret.expose(), "new");
     }
@@ -162,14 +180,14 @@ mod tests {
     async fn delete_reports_whether_secret_existed() {
         let store = mock_store();
 
-        assert!(!store.delete(SecretKey::PlaidSecret).await.unwrap());
+        assert!(!store.delete(&SecretKey::PlaidSecret).await.unwrap());
 
         store
-            .set(SecretKey::PlaidSecret, &Secret::new("value"))
+            .set(&SecretKey::PlaidSecret, &Secret::new("value"))
             .await
             .unwrap();
 
-        assert!(store.delete(SecretKey::PlaidSecret).await.unwrap());
-        assert!(store.get(SecretKey::PlaidSecret).await.unwrap().is_none());
+        assert!(store.delete(&SecretKey::PlaidSecret).await.unwrap());
+        assert!(store.get(&SecretKey::PlaidSecret).await.unwrap().is_none());
     }
 }

@@ -21,12 +21,44 @@ export const commands = {
 	savePlaidCredentials: (credentials: PlaidCredentialsInput, options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("save_plaid_credentials", { credentials }, options),
 	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
 	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
+	connectBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_bank", { link }, options),
 };
 
 /* Types */
 export type AppError = {
 	message: string,
 };
+
+export type BankAccount = {
+	id: string,
+	connectionId: string,
+	plaidAccountId: string,
+	name: string,
+	officialName?: string | null,
+	mask?: string | null,
+	accountType: BankAccountType,
+	subtype?: string | null,
+	currentBalanceCents?: number | null,
+	availableBalanceCents?: number | null,
+	limitCents?: number | null,
+	isoCurrencyCode?: string | null,
+};
+
+export type BankAccountType = "depository" | "credit" | "loan" | "investment" | "other";
+
+export type BankConnection = {
+	id: string,
+	plaidItemId: string,
+	environment: PlaidEnvironment,
+	institutionId?: string | null,
+	institutionName?: string | null,
+	status: BankConnectionStatus,
+	createdAt: string,
+	lastSyncedAt?: string | null,
+	accounts: BankAccount[],
+};
+
+export type BankConnectionStatus = "connected" | "reconnect_required";
 
 export type BudgetCategory = {
 	id: string,
@@ -82,6 +114,12 @@ export type PlaidCredentialsInput = {
 };
 
 export type PlaidEnvironment = "sandbox" | "production";
+
+export type PlaidLinkSuccess = {
+	publicToken: string,
+	institutionId?: string | null,
+	institutionName?: string | null,
+};
 
 export type PlaidLinkToken = {
 	linkToken: string,

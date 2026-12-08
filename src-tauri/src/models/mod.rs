@@ -6,7 +6,8 @@ mod transactions;
 pub use banks::{BankAccount, BankAccountType, BankConnection, BankConnectionStatus};
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory};
 pub use plaid::{
-    PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkToken, PlaidSettings,
+    PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken,
+    PlaidSettings,
 };
 pub use transactions::{
     FinanceTransaction, NewTransaction, SyncResult, TransactionKind, TransactionQuery,
