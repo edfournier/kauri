@@ -1,4 +1,4 @@
-use crate::{AppResult, BankConnection, PlaidLinkSuccess, PlaidLinkToken};
+use crate::{AppResult, BankConnection, BankDisconnection, PlaidLinkSuccess, PlaidLinkToken};
 use tauri::State;
 
 use crate::BankService;
@@ -26,4 +26,13 @@ pub async fn connect_bank(
     link: PlaidLinkSuccess,
 ) -> AppResult<BankConnection> {
     service.connect_bank(&link).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disconnect_bank(
+    service: State<'_, BankService>,
+    id: String,
+) -> AppResult<BankDisconnection> {
+    service.disconnect_bank(&id).await
 }

@@ -15,4 +15,8 @@ export class TauriBankService implements BankService {
     connectBank(link: PlaidLinkSuccess) {
         return call(commands.connectBank(link));
     }
+
+    disconnectBank(id: string) {
+        return call(commands.disconnectBank(id));
+    }
 }

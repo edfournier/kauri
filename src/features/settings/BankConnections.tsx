@@ -46,7 +46,7 @@ export function BankConnections({ canConnect, onNotice }: BankConnectionsProps) 
             ) : hasConnections ? (
                 <ul className="space-y-3">
                     {connections.data.map((connection) => (
-                        <ConnectionCard key={connection.id} connection={connection} />
+                        <ConnectionCard key={connection.id} connection={connection} onNotice={onNotice} />
                     ))}
                 </ul>
             ) : (
@@ -127,7 +127,12 @@ function ConnectBankButton({ onNotice }: { onNotice: (message: string) => void }
     );
 }
 
-function ConnectionCard({ connection }: { connection: BankConnection }) {
+type ConnectionCardProps = {
+    connection: BankConnection;
+    onNotice: (message: string) => void;
+};
+
+function ConnectionCard({ connection, onNotice }: ConnectionCardProps) {
     const [expanded, setExpanded] = useState(false);
 
     const accountsId = `bank-accounts-${connection.id}`;
@@ -159,13 +164,66 @@ function ConnectionCard({ connection }: { connection: BankConnection }) {
                 </span>
             </button>
             {expanded && (
-                <ul id={accountsId} className="mx-4 divide-y divide-stone-100 border-t border-stone-100 pb-1">
-                    {connection.accounts.map((account) => (
-                        <AccountRow key={account.id} account={account} />
-                    ))}
-                </ul>
+                <div id={accountsId} className="mx-4 border-t border-stone-100 pb-3">
+                    <ul className="divide-y divide-stone-100">
+                        {connection.accounts.map((account) => (
+                            <AccountRow key={account.id} account={account} />
+                        ))}
+                    </ul>
+                    <DisconnectBank connection={connection} onNotice={onNotice} />
+                </div>
             )}
         </li>
+    );
+}
+
+function DisconnectBank({ connection, onNotice }: ConnectionCardProps) {
+    const [confirming, setConfirming] = useState(false);
+
+    const { disconnect } = useBankMutations();
+    const name = connection.institutionName ?? "this bank";
+
+    function confirmDisconnect() {
+        disconnect.mutate(connection.id, {
+            onSuccess: (result) =>
+                onNotice(
+                    result.removedFromPlaid
+                        ? `Disconnected ${name}`
+                        : `Disconnected ${name}. Plaid may still list it in your dashboard.`,
+                ),
+        });
+    }
+
+    return (
+        <div className="mt-2 flex flex-col items-end gap-2 border-t border-stone-100 pt-3">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+                {confirming ? (
+                    <>
+                        <span className="text-sm text-stone-600">Disconnect {name}?</span>
+                        <button type="button" onClick={() => setConfirming(false)} className="button-secondary">
+                            Keep
+                        </button>
+                        <button
+                            type="button"
+                            onClick={confirmDisconnect}
+                            disabled={disconnect.isPending}
+                            className="rounded-full bg-rose-800 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-rose-700 disabled:opacity-50"
+                        >
+                            {disconnect.isPending ? "Disconnecting…" : "Disconnect"}
+                        </button>
+                    </>
+                ) : (
+                    <button type="button" onClick={() => setConfirming(true)} className="button-secondary">
+                        Disconnect
+                    </button>
+                )}
+            </div>
+            {disconnect.error && (
+                <p role="alert" className="text-xs text-rose-700">
+                    {errorMessage(disconnect.error)}
+                </p>
+            )}
+        </div>
     );
 }
 

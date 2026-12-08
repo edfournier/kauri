@@ -47,6 +47,14 @@ impl PlaidError {
     pub fn is_invalid_api_keys(&self) -> bool {
         matches!(self, Self::Api(error) if error.error_code == "INVALID_API_KEYS")
     }
+
+    pub fn is_item_gone(&self) -> bool {
+        matches!(
+            self,
+            Self::Api(error)
+                if matches!(error.error_code.as_str(), "ITEM_NOT_FOUND" | "INVALID_ACCESS_TOKEN")
+        )
+    }
 }
 
 impl fmt::Display for PlaidError {

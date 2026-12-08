@@ -23,6 +23,7 @@ export const commands = {
 	listBankConnections: (options?: InvokeOptions) => __TAURI_INVOKE<BankConnection[]>("list_bank_connections", undefined, options),
 	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
 	connectBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_bank", { link }, options),
+	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),
 };
 
 /* Types */
@@ -60,6 +61,10 @@ export type BankConnection = {
 };
 
 export type BankConnectionStatus = "connected" | "reconnect_required";
+
+export type BankDisconnection = {
+	removedFromPlaid: boolean,
+};
 
 export type BudgetCategory = {
 	id: string,

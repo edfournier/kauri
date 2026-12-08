@@ -29,5 +29,10 @@ export function useBankMutations() {
         onSuccess: () => queryClient.invalidateQueries({ queryKey: bankKeys.all }),
     });
 
-    return { linkToken, connect };
+    const disconnect = useMutation({
+        mutationFn: (id: string) => banks.disconnectBank(id),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: bankKeys.all }),
+    });
+
+    return { linkToken, connect, disconnect };
 }

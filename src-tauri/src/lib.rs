@@ -47,6 +47,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::list_bank_connections,
             commands::create_plaid_link_token,
             commands::connect_bank,
+            commands::disconnect_bank,
         ])
         .dangerously_cast_bigints_to_number()
         .disable_serde_phases()
