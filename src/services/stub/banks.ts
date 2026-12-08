@@ -3,21 +3,22 @@ import type { BankConnection, PlaidLinkSuccess, PlaidLinkToken } from "../../gen
 import type { StubPlaidService } from "./plaid";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
-const linkTokenLifetimeMs = 4 * 60 * 60 * 1000;
 
 export class StubBankService implements BankService {
     private connections: BankConnection[] = [];
 
     constructor(private readonly plaid: StubPlaidService) {}
 
+    async listConnections(): Promise<BankConnection[]> {
+        await pause();
+        return [...this.connections];
+    }
+
     async createLinkToken(): Promise<PlaidLinkToken> {
         await pause();
-        const environment = this.requireEnvironment();
+        this.requireEnvironment();
 
-        return {
-            linkToken: `link-${environment}-stub-${crypto.randomUUID()}`,
-            expiration: new Date(Date.now() + linkTokenLifetimeMs).toISOString(),
-        };
+        throw new Error("Connecting a bank needs the Kauri desktop app.");
     }
 
     async connectBank(link: PlaidLinkSuccess): Promise<BankConnection> {

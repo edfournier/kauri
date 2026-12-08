@@ -76,6 +76,10 @@ impl BankService {
         }
     }
 
+    pub async fn list_connections(&self) -> AppResult<Vec<BankConnection>> {
+        self.connections.list_bank_connections().await
+    }
+
     pub async fn create_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
         let credentials = self.source.required_credentials().await?;
 
@@ -438,5 +442,18 @@ mod tests {
             *api.removed_access_tokens.lock().unwrap(),
             ["access-sandbox-1"]
         );
+    }
+
+    #[tokio::test]
+    async fn lists_connected_banks_with_their_accounts() {
+        let Banks { service, .. } = configured().await;
+        assert!(service.list_connections().await.unwrap().is_empty());
+
+        let connection = service
+            .connect_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+
+        assert_eq!(service.list_connections().await.unwrap(), [connection]);
     }
 }

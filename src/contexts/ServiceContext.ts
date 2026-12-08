@@ -47,6 +47,7 @@ export interface PlaidService {
 }
 
 export interface BankService {
+    listConnections(): Promise<BankConnection[]>;
     createLinkToken(): Promise<PlaidLinkToken>;
     connectBank(link: PlaidLinkSuccess): Promise<BankConnection>;
 }
