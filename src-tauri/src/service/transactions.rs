@@ -102,7 +102,7 @@ impl TransactionService {
     pub async fn sync_transactions(&self) -> AppResult<SyncResult> {
         Ok(SyncResult {
             added: 0,
-            message: "No new card transactions found".to_string(),
+            message: "No new transactions found".to_string(),
         })
     }
 }

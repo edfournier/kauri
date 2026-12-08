@@ -19,7 +19,7 @@ function makeExamples(): FinanceTransaction[] {
             kind: "expense",
             status: "posted",
             categoryId: "groceries",
-            accountLabel: "Example card",
+            accountLabel: "Example account",
             source: "demo",
         },
         {
@@ -43,7 +43,7 @@ function makeExamples(): FinanceTransaction[] {
             kind: "expense",
             status: "posted",
             categoryId: "discretionary",
-            accountLabel: "Example card",
+            accountLabel: "Example account",
             source: "demo",
         },
         {
@@ -66,7 +66,7 @@ function makeExamples(): FinanceTransaction[] {
             kind: "expense",
             status: "posted",
             categoryId: "groceries",
-            accountLabel: "Example card",
+            accountLabel: "Example account",
             source: "demo",
         },
         {
@@ -88,7 +88,7 @@ function makeExamples(): FinanceTransaction[] {
             kind: "expense",
             status: "posted",
             categoryId: "gas",
-            accountLabel: "Example card",
+            accountLabel: "Example account",
             source: "demo",
         },
         {
@@ -100,7 +100,7 @@ function makeExamples(): FinanceTransaction[] {
             kind: "expense",
             status: "posted",
             categoryId: "discretionary",
-            accountLabel: "Example card",
+            accountLabel: "Example account",
             source: "demo",
         },
         {
@@ -112,7 +112,7 @@ function makeExamples(): FinanceTransaction[] {
             kind: "expense",
             status: "pending",
             categoryId: "discretionary",
-            accountLabel: "Example card",
+            accountLabel: "Example account",
             source: "demo",
         },
     ];
@@ -172,7 +172,7 @@ export class StubTransactionService implements TransactionService {
         await pause();
         return {
             added: 0,
-            message: "No new card transactions found",
+            message: "No new transactions found",
         };
     }
 }

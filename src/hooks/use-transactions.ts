@@ -70,10 +70,10 @@ export function useTransactionMutations() {
         },
     });
 
-    const syncCreditCards = useMutation({
+    const sync = useMutation({
         mutationFn: () => service.sync(),
         onSuccess: refreshTransactions,
     });
 
-    return { create, updateCategory, syncCreditCards };
+    return { create, updateCategory, sync };
 }
