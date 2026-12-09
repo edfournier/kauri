@@ -152,7 +152,10 @@ export function TransactionsPage() {
                             value={categoryId}
                             options={[
                                 { value: "all", label: "All categories" },
-                                ...categories.map((category) => ({ value: category.id, label: category.name })),
+                                ...categories.map((category) => ({
+                                    value: category.id,
+                                    label: category.kind === "income" ? `${category.name} (income)` : category.name,
+                                })),
                             ]}
                             ariaLabel="Filter transactions by category"
                             noTopMargin

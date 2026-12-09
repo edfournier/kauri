@@ -20,17 +20,11 @@ export function useBudgetMutations() {
     const queryClient = useQueryClient();
     const refreshMonth = (month: string) => queryClient.invalidateQueries({ queryKey: budgetKeys.month(month) });
 
-    const setPlannedIncome = useMutation({
-        mutationFn: ({ month, amountCents }: { month: string; amountCents: number }) =>
-            budgets.setPlannedIncome(month, amountCents),
-        onSuccess: (_, { month }) => refreshMonth(month),
-    });
-
     const setCategoryPlan = useMutation({
         mutationFn: ({ month, categoryId, amountCents }: { month: string; categoryId: string; amountCents: number }) =>
             budgets.setCategoryPlan(month, categoryId, amountCents),
         onSuccess: (_, { month }) => refreshMonth(month),
     });
 
-    return { setPlannedIncome, setCategoryPlan };
+    return { setCategoryPlan };
 }

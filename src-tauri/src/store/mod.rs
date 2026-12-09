@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use crate::error::AppResult;
 use crate::models::{
-    BankConnection, BudgetCategory, FinanceTransaction, MonthlyPlan, TransactionQuery,
+    BankConnection, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan, TransactionQuery,
 };
 
 #[async_trait]
@@ -21,7 +21,11 @@ pub trait BankConnectionStore: Send + Sync {
 pub trait CategoryStore: Send + Sync {
     async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>>;
     async fn find_category(&self, id: &str) -> AppResult<Option<BudgetCategory>>;
-    async fn find_category_by_name(&self, name: &str) -> AppResult<Option<BudgetCategory>>;
+    async fn find_category_by_name(
+        &self,
+        kind: CategoryKind,
+        name: &str,
+    ) -> AppResult<Option<BudgetCategory>>;
     async fn insert_category(&self, category: &BudgetCategory) -> AppResult<()>;
     async fn rename_category(&self, id: &str, name: &str) -> AppResult<()>;
     async fn delete_category(&self, id: &str) -> AppResult<bool>;
@@ -30,7 +34,6 @@ pub trait CategoryStore: Send + Sync {
 #[async_trait]
 pub trait PlanStore: Send + Sync {
     async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan>;
-    async fn set_income_plan(&self, month: &str, amount_cents: i64) -> AppResult<()>;
     async fn set_category_plan(
         &self,
         month: &str,
@@ -46,6 +49,7 @@ pub trait TransactionStore: Send + Sync {
         query: &TransactionQuery,
     ) -> AppResult<Vec<FinanceTransaction>>;
     async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>>;
+    async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>>;
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()>;
     async fn set_transaction_category(
         &self,

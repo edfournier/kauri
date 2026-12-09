@@ -37,7 +37,6 @@ export interface BudgetService {
     updateCategory(categoryId: string, changes: BudgetCategoryUpdate): Promise<BudgetCategory>;
     deleteCategory(categoryId: string): Promise<void>;
     getMonthlyPlan(month: string): Promise<MonthlyPlan>;
-    setPlannedIncome(month: string, amountCents: number): Promise<void>;
     setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void>;
 }
 

@@ -48,16 +48,6 @@ pub async fn get_monthly_plan(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn set_planned_income(
-    service: State<'_, BudgetService>,
-    month: String,
-    amount_cents: i64,
-) -> AppResult<()> {
-    service.set_planned_income(&month, amount_cents).await
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn set_category_plan(
     service: State<'_, BudgetService>,
     month: String,

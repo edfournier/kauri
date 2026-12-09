@@ -1,4 +1,4 @@
-import type { TransactionKind, TransactionSource } from "../gen/bindings";
+import type { CategoryKind, TransactionKind, TransactionSource } from "../gen/bindings";
 
 export type TransactionFilters = {
     month: string;
@@ -7,6 +7,10 @@ export type TransactionFilters = {
     source: TransactionSource | "all";
     categoryId: string;
 };
+
+export function categoryKindFor(kind: TransactionKind): CategoryKind {
+    return kind === "income" ? "income" : "expense";
+}
 
 export function formatMoney(cents: number): string {
     return new Intl.NumberFormat("en-US", {

@@ -19,7 +19,7 @@ export function BudgetPlanInput({ label, amountCents, disabled, onSave }: Budget
             <input
                 key={amountCents}
                 aria-label={`Planned amount for ${label}`}
-                className="form-input w-full pl-7 text-right tabular-nums"
+                className="form-input w-full py-1.5 pl-7 text-right tabular-nums"
                 type="number"
                 min="0"
                 step="0.01"

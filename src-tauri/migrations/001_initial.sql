@@ -1,11 +1,8 @@
 CREATE TABLE categories (
     id TEXT PRIMARY KEY NOT NULL,
-    name TEXT NOT NULL COLLATE NOCASE UNIQUE
-);
-
-CREATE TABLE monthly_income_plans (
-    month TEXT PRIMARY KEY NOT NULL,
-    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)
+    name TEXT NOT NULL COLLATE NOCASE,
+    kind TEXT NOT NULL CHECK (kind IN ('expense', 'income')),
+    UNIQUE (kind, name)
 );
 
 CREATE TABLE category_plans (

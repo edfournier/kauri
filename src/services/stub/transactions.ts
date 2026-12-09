@@ -1,6 +1,7 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
-import type { FinanceTransaction, NewTransaction, SyncResult } from "../../gen/bindings";
+import type { FinanceTransaction, NewTransaction, SyncResult, TransactionKind } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
+import { categoryKindFor } from "../../domain/transactions";
 import { categories } from "./budget";
 
 function exampleDate(day: number): string {
@@ -76,6 +77,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 385000,
             kind: "income",
             status: "posted",
+            categoryId: "salary",
             accountLabel: "Manual income",
             source: "demo",
         },
@@ -118,6 +120,20 @@ function makeExamples(): FinanceTransaction[] {
     ];
 }
 
+function assertCategoryFits(kind: TransactionKind, categoryId: string) {
+    const category = categories.find((item) => item.id === categoryId);
+    if (!category) {
+        throw new Error("Category not found.");
+    }
+    if (category.kind !== categoryKindFor(kind)) {
+        throw new Error(
+            category.kind === "income"
+                ? "Expenses and refunds need an expense category."
+                : "Income needs an income category.",
+        );
+    }
+}
+
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
 export class StubTransactionService implements TransactionService {
@@ -148,6 +164,10 @@ export class StubTransactionService implements TransactionService {
 
     async createTransaction(input: NewTransaction) {
         await pause();
+        if (input.categoryId) {
+            assertCategoryFits(input.kind, input.categoryId);
+        }
+
         const transaction: FinanceTransaction = {
             ...input,
             id: crypto.randomUUID(),
@@ -162,6 +182,9 @@ export class StubTransactionService implements TransactionService {
         const index = this.transactions.findIndex((transaction) => transaction.id === transactionId);
         if (index < 0) {
             throw new Error("Transaction not found");
+        }
+        if (categoryId) {
+            assertCategoryFits(this.transactions[index].kind, categoryId);
         }
         const updated = { ...this.transactions[index], categoryId };
         this.transactions = this.transactions.map((transaction, i) => (i === index ? updated : transaction));

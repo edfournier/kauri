@@ -1,4 +1,4 @@
-import type { BudgetCategory, FinanceTransaction, MonthlyPlan } from "../gen/bindings";
+import type { BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan } from "../gen/bindings";
 
 export type PlanLine = {
     plannedCents: number;
@@ -9,18 +9,20 @@ export type CategoryLine = PlanLine & {
     category: BudgetCategory;
 };
 
+export type BudgetSection = {
+    lines: CategoryLine[];
+    uncategorizedCents: number;
+    total: PlanLine;
+};
+
 export type BudgetSummary = {
-    income: PlanLine;
-    categories: CategoryLine[];
-    totals: {
-        expenses: PlanLine;
-        uncategorizedCents: number;
-        excess: PlanLine;
-    };
+    income: BudgetSection;
+    expenses: BudgetSection;
+    excess: PlanLine;
 };
 
 export function emptyMonthlyPlan(month: string): MonthlyPlan {
-    return { month, incomeCents: 0, categoryCents: {} };
+    return { month, categoryCents: {} };
 }
 
 export function amountUnderPlan(line: PlanLine) {
@@ -31,57 +33,73 @@ export function amountOverPlan(line: PlanLine) {
     return line.actualCents - line.plannedCents;
 }
 
-export function calculateBudgetSummary(
+function budgetEffect(transaction: FinanceTransaction): { section: CategoryKind; cents: number } {
+    switch (transaction.kind) {
+        case "income":
+            return { section: "income", cents: transaction.amountCents };
+        case "expense":
+            return { section: "expense", cents: transaction.amountCents };
+        case "refund":
+            return { section: "expense", cents: -transaction.amountCents };
+    }
+}
+
+function section(
+    kind: CategoryKind,
     categories: BudgetCategory[],
     plan: MonthlyPlan,
     transactions: FinanceTransaction[],
-): BudgetSummary {
-    const categoryIds = new Set(categories.map((category) => category.id));
+): BudgetSection {
+    const sectionCategories = categories.filter((category) => category.kind === kind);
+    const categoryIds = new Set(sectionCategories.map((category) => category.id));
     const actualByCategory = new Map<string, number>();
-    let actualIncomeCents = 0;
     let uncategorizedCents = 0;
 
     for (const transaction of transactions) {
-        if (transaction.kind === "income") {
-            actualIncomeCents += transaction.amountCents;
+        const effect = budgetEffect(transaction);
+        if (effect.section !== kind) {
             continue;
         }
 
-        const amount = transaction.kind === "refund" ? -transaction.amountCents : transaction.amountCents;
         const { categoryId } = transaction;
         if (categoryId && categoryIds.has(categoryId)) {
-            actualByCategory.set(categoryId, (actualByCategory.get(categoryId) ?? 0) + amount);
+            actualByCategory.set(categoryId, (actualByCategory.get(categoryId) ?? 0) + effect.cents);
         } else {
-            uncategorizedCents += amount;
+            uncategorizedCents += effect.cents;
         }
     }
 
-    const categoryLines = categories.map((category) => ({
+    const lines = sectionCategories.map((category) => ({
         category,
         plannedCents: plan.categoryCents[category.id] ?? 0,
         actualCents: actualByCategory.get(category.id) ?? 0,
     }));
 
-    const expenses = categoryLines.reduce(
-        (total, line) => ({
-            plannedCents: total.plannedCents + line.plannedCents,
-            actualCents: total.actualCents + line.actualCents,
+    const total = lines.reduce(
+        (sum, line) => ({
+            plannedCents: sum.plannedCents + line.plannedCents,
+            actualCents: sum.actualCents + line.actualCents,
         }),
         { plannedCents: 0, actualCents: uncategorizedCents },
     );
 
-    const income = { plannedCents: plan.incomeCents, actualCents: actualIncomeCents };
+    return { lines, uncategorizedCents, total };
+}
+
+export function calculateBudgetSummary(
+    categories: BudgetCategory[],
+    plan: MonthlyPlan,
+    transactions: FinanceTransaction[],
+): BudgetSummary {
+    const income = section("income", categories, plan, transactions);
+    const expenses = section("expense", categories, plan, transactions);
 
     return {
         income,
-        categories: categoryLines,
-        totals: {
-            expenses,
-            uncategorizedCents,
-            excess: {
-                plannedCents: income.plannedCents - expenses.plannedCents,
-                actualCents: income.actualCents - expenses.actualCents,
-            },
+        expenses,
+        excess: {
+            plannedCents: income.total.plannedCents - expenses.total.plannedCents,
+            actualCents: income.total.actualCents - expenses.total.actualCents,
         },
     };
 }
