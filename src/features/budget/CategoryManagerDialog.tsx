@@ -23,6 +23,11 @@ export function CategoryManagerDialog({ categories, saving, error, onClose, onSa
         .map((category) => ({ categoryId: category.id, name: nameOf(category).trim() }));
     const deletions = categories.filter((category) => deleted.has(category.id)).map((category) => category.id);
 
+    const groups = [
+        { title: "Income", categories: categories.filter((category) => category.kind === "income") },
+        { title: "Expenses", categories: categories.filter((category) => category.kind === "expense") },
+    ].filter((group) => group.categories.length > 0);
+
     const hasBlankName = renames.some((rename) => !rename.name);
     const hasChanges = renames.length > 0 || deletions.length > 0;
 
@@ -50,45 +55,55 @@ export function CategoryManagerDialog({ categories, saving, error, onClose, onSa
             )}
 
             {categories.length > 0 ? (
-                <ul className="max-h-[60vh] space-y-2 overflow-y-auto pr-3">
-                    {categories.map((category) =>
-                        deleted.has(category.id) ? (
-                            <li key={category.id} className="flex items-center gap-3 py-1.5">
-                                <span className="min-w-40 flex-1 px-3 text-sm text-stone-400 line-through">
-                                    {category.name}
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={() => toggleDeleted(category.id)}
-                                    className="flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
-                                >
-                                    <Undo2 aria-hidden="true" className="size-3.5" />
-                                    Undo
-                                </button>
-                            </li>
-                        ) : (
-                            <li key={category.id} className="flex items-center gap-3 py-1.5">
-                                <input
-                                    aria-label={`${category.name} category name`}
-                                    value={nameOf(category)}
-                                    maxLength={40}
-                                    onChange={(event) =>
-                                        setNames((current) => ({ ...current, [category.id]: event.target.value }))
-                                    }
-                                    className="form-input min-w-40 flex-1"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={() => toggleDeleted(category.id)}
-                                    aria-label={`Remove ${category.name}`}
-                                    className="rounded-full p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-700"
-                                >
-                                    <X aria-hidden="true" className="size-4" />
-                                </button>
-                            </li>
-                        ),
-                    )}
-                </ul>
+                <div className="max-h-[60vh] space-y-5 overflow-y-auto pr-3">
+                    {groups.map((group) => (
+                        <section key={group.title}>
+                            <h3 className="mb-1 text-xs font-semibold text-stone-500">{group.title}</h3>
+                            <ul className="space-y-2">
+                                {group.categories.map((category) =>
+                                    deleted.has(category.id) ? (
+                                        <li key={category.id} className="flex items-center gap-3 py-1.5">
+                                            <span className="min-w-40 flex-1 px-3 text-sm text-stone-400 line-through">
+                                                {category.name}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleDeleted(category.id)}
+                                                className="flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
+                                            >
+                                                <Undo2 aria-hidden="true" className="size-3.5" />
+                                                Undo
+                                            </button>
+                                        </li>
+                                    ) : (
+                                        <li key={category.id} className="flex items-center gap-3 py-1.5">
+                                            <input
+                                                aria-label={`${category.name} category name`}
+                                                value={nameOf(category)}
+                                                maxLength={40}
+                                                onChange={(event) =>
+                                                    setNames((current) => ({
+                                                        ...current,
+                                                        [category.id]: event.target.value,
+                                                    }))
+                                                }
+                                                className="form-input min-w-40 flex-1"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleDeleted(category.id)}
+                                                aria-label={`Remove ${category.name}`}
+                                                className="rounded-full p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-700"
+                                            >
+                                                <X aria-hidden="true" className="size-4" />
+                                            </button>
+                                        </li>
+                                    ),
+                                )}
+                            </ul>
+                        </section>
+                    ))}
+                </div>
             ) : (
                 <p className="rounded-xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-500">
                     No categories yet.

@@ -10,7 +10,6 @@ export const commands = {
 	updateCategory: (categoryId: string, changes: BudgetCategoryUpdate, options?: InvokeOptions) => __TAURI_INVOKE<BudgetCategory>("update_category", { categoryId, changes }, options),
 	deleteCategory: (categoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_category", { categoryId }, options),
 	getMonthlyPlan: (month: string, options?: InvokeOptions) => __TAURI_INVOKE<MonthlyPlan>("get_monthly_plan", { month }, options),
-	setPlannedIncome: (month: string, amountCents: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_planned_income", { month, amountCents }, options),
 	setCategoryPlan: (month: string, categoryId: string, amountCents: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_category_plan", { month, categoryId, amountCents }, options),
 	listTransactions: (query: TransactionQuery, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions", { query }, options),
 	listTransactionsForYear: (year: number, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions_for_year", { year }, options),
@@ -69,11 +68,14 @@ export type BankDisconnection = {
 export type BudgetCategory = {
 	id: string,
 	name: string,
+	kind: CategoryKind,
 };
 
 export type BudgetCategoryUpdate = {
 	name: string,
 };
+
+export type CategoryKind = "expense" | "income";
 
 export type FinanceTransaction = {
 	id: string,
@@ -91,12 +93,12 @@ export type FinanceTransaction = {
 
 export type MonthlyPlan = {
 	month: string,
-	incomeCents: number,
 	categoryCents: { [key in string]: number },
 };
 
 export type NewBudgetCategory = {
 	name: string,
+	kind: CategoryKind,
 };
 
 export type NewTransaction = {

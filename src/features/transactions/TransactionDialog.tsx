@@ -1,13 +1,17 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import type { BudgetCategory, NewTransaction, TransactionKind } from "../../gen/bindings";
-import { today } from "../../domain/transactions";
+import { categoryKindFor, today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { Modal } from "../../components/ui/Modal";
 
 const kinds: TransactionKind[] = ["expense", "income", "refund"];
+
+function categoriesFor(kind: TransactionKind, categories: BudgetCategory[]) {
+    return categories.filter((category) => category.kind === categoryKindFor(kind));
+}
 
 type TransactionDialogProps = {
     categories: BudgetCategory[];
@@ -21,7 +25,16 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
     const [date, setDate] = useState(today);
     const [amount, setAmount] = useState("");
 
-    const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
+    const [categoryId, setCategoryId] = useState(categoriesFor("expense", categories)[0]?.id ?? "");
+
+    const categoryOptions = categoriesFor(kind, categories);
+
+    function chooseKind(next: TransactionKind) {
+        setKind(next);
+        if (!categoriesFor(next, categories).some((category) => category.id === categoryId)) {
+            setCategoryId(categoriesFor(next, categories)[0]?.id ?? "");
+        }
+    }
     const [error, setError] = useState("");
 
     function submit(event: SyntheticEvent<HTMLFormElement>) {
@@ -38,7 +51,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
             amountCents: cents,
             kind,
             status: "posted",
-            categoryId: kind === "income" ? undefined : categoryId || undefined,
+            categoryId: categoryId || undefined,
             accountLabel: kind === "income" ? "Manual income" : "Manual",
         });
     }
@@ -51,7 +64,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         <button
                             type="button"
                             key={value}
-                            onClick={() => setKind(value)}
+                            onClick={() => chooseKind(value)}
                             className={`rounded-lg py-2 text-xs font-medium capitalize ${kind === value ? "bg-white text-emerald-950 shadow-sm" : "text-stone-500"}`}
                         >
                             {value}
@@ -99,20 +112,18 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         />
                     </Field>
                 </div>
-                <div className={kind === "income" ? "invisible" : undefined} aria-hidden={kind === "income"}>
-                    <Field label="Category">
-                        <FilterDropdown
-                            value={categoryId}
-                            ariaLabel="Transaction category"
-                            noTopMargin
-                            onChange={setCategoryId}
-                            options={[
-                                { value: "", label: "Uncategorized" },
-                                ...categories.map((category) => ({ value: category.id, label: category.name })),
-                            ]}
-                        />
-                    </Field>
-                </div>
+                <Field label="Category">
+                    <FilterDropdown
+                        value={categoryId}
+                        ariaLabel="Transaction category"
+                        noTopMargin
+                        onChange={setCategoryId}
+                        options={[
+                            { value: "", label: "Uncategorized" },
+                            ...categoryOptions.map((category) => ({ value: category.id, label: category.name })),
+                        ]}
+                    />
+                </Field>
                 {error && (
                     <p role="alert" className="text-xs text-rose-700">
                         {error}

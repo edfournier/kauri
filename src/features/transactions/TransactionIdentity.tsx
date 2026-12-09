@@ -27,17 +27,7 @@ export function TransactionIdentity({ transaction }: TransactionIdentityProps) {
             >
                 <Icon aria-label={`${transaction.kind} transaction`} role="img" className="size-5" />
             </div>
-            <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{transaction.description}</div>
-                <div className="truncate text-xs text-stone-400">
-                    {transaction.accountLabel}
-                    {transaction.source === "demo"
-                        ? " | Example"
-                        : transaction.source === "plaid"
-                          ? " | Plaid"
-                          : " | Manual"}
-                </div>
-            </div>
+            <div className="min-w-0 truncate text-sm">{transaction.description}</div>
         </div>
     );
 }

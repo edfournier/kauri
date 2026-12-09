@@ -56,7 +56,12 @@ impl BudgetService {
 
     pub async fn create_category(&self, input: &NewBudgetCategory) -> AppResult<BudgetCategory> {
         let name = validated_name(&input.name)?;
-        if self.categories.find_category_by_name(name).await?.is_some() {
+        if self
+            .categories
+            .find_category_by_name(input.kind, name)
+            .await?
+            .is_some()
+        {
             return Err(AppError::new("That category already exists."));
         }
 
@@ -71,6 +76,7 @@ impl BudgetService {
         let category = BudgetCategory {
             id,
             name: name.to_string(),
+            kind: input.kind,
         };
 
         self.categories.insert_category(&category).await?;
@@ -82,12 +88,16 @@ impl BudgetService {
         category_id: &str,
         changes: &BudgetCategoryUpdate,
     ) -> AppResult<BudgetCategory> {
-        if self.categories.find_category(category_id).await?.is_none() {
+        let Some(category) = self.categories.find_category(category_id).await? else {
             return Err(AppError::new("Category not found."));
-        }
+        };
 
         let name = validated_name(&changes.name)?;
-        if let Some(existing) = self.categories.find_category_by_name(name).await? {
+        if let Some(existing) = self
+            .categories
+            .find_category_by_name(category.kind, name)
+            .await?
+        {
             if existing.id != category_id {
                 return Err(AppError::new("That category name is already in use."));
             }
@@ -96,8 +106,8 @@ impl BudgetService {
         self.categories.rename_category(category_id, name).await?;
 
         Ok(BudgetCategory {
-            id: category_id.to_string(),
             name: name.to_string(),
+            ..category
         })
     }
 
@@ -111,12 +121,6 @@ impl BudgetService {
     pub async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan> {
         validated_month(month)?;
         self.plans.get_monthly_plan(month).await
-    }
-
-    pub async fn set_planned_income(&self, month: &str, amount_cents: i64) -> AppResult<()> {
-        validated_month(month)?;
-        let amount_cents = validated_plan_amount(amount_cents)?;
-        self.plans.set_income_plan(month, amount_cents).await
     }
 
     pub async fn set_category_plan(
@@ -141,6 +145,7 @@ impl BudgetService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::CategoryKind;
     use crate::store::SqliteStore;
 
     async fn service() -> BudgetService {
@@ -149,7 +154,17 @@ mod tests {
     }
 
     fn new_category(name: &str) -> NewBudgetCategory {
-        NewBudgetCategory { name: name.into() }
+        NewBudgetCategory {
+            name: name.into(),
+            kind: CategoryKind::Expense,
+        }
+    }
+
+    fn new_income_category(name: &str) -> NewBudgetCategory {
+        NewBudgetCategory {
+            name: name.into(),
+            kind: CategoryKind::Income,
+        }
     }
 
     #[tokio::test]
@@ -186,6 +201,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn names_are_unique_per_kind() {
+        let service = service().await;
+        let expense = service
+            .create_category(&new_category("Other"))
+            .await
+            .unwrap();
+
+        let income = service
+            .create_category(&new_income_category("other"))
+            .await
+            .unwrap();
+
+        assert_eq!(income.kind, CategoryKind::Income);
+        assert_ne!(income.id, expense.id);
+        assert!(service
+            .create_category(&new_income_category("OTHER"))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn renames_only_to_available_names() {
         let service = service().await;
         let rent = service
@@ -204,6 +240,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(renamed.name, "RENT");
+        assert_eq!(renamed.kind, CategoryKind::Expense);
 
         let taken = BudgetCategoryUpdate { name: "gas".into() };
         assert!(service.update_category(&rent.id, &taken).await.is_err());
@@ -225,6 +262,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plans_income_and_expense_categories_alike() {
+        let service = service().await;
+        let rent = service
+            .create_category(&new_category("Rent"))
+            .await
+            .unwrap();
+        let salary = service
+            .create_category(&new_income_category("Salary"))
+            .await
+            .unwrap();
+
+        service
+            .set_category_plan("2026-12", &salary.id, 400_000)
+            .await
+            .unwrap();
+        service
+            .set_category_plan("2026-12", &rent.id, 150_000)
+            .await
+            .unwrap();
+
+        let plan = service.get_monthly_plan("2026-12").await.unwrap();
+        assert_eq!(plan.category_cents.get(&salary.id), Some(&400_000));
+        assert_eq!(plan.category_cents.get(&rent.id), Some(&150_000));
+    }
+
+    #[tokio::test]
     async fn rejects_negative_plans_and_unknown_categories() {
         let service = service().await;
         let rent = service
@@ -232,7 +295,6 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(service.set_planned_income("2026-12", -1).await.is_err());
         assert!(service
             .set_category_plan("2026-12", &rent.id, -1)
             .await
@@ -259,7 +321,6 @@ mod tests {
             .unwrap();
 
         assert!(service.get_monthly_plan("").await.is_err());
-        assert!(service.set_planned_income("2026-1", 100).await.is_err());
         assert!(service
             .set_category_plan("garbage", &rent.id, 100)
             .await

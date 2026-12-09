@@ -9,14 +9,6 @@ use crate::{AppResult, MonthlyPlan};
 #[async_trait]
 impl PlanStore for SqliteStore {
     async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan> {
-        let income_cents = sqlx::query_scalar::<_, i64>(
-            "SELECT amount_cents FROM monthly_income_plans WHERE month = ?1",
-        )
-        .bind(month)
-        .fetch_optional(&self.pool)
-        .await?
-        .unwrap_or(0);
-
         let category_cents = sqlx::query_as::<_, (String, i64)>(
             "SELECT category_id, amount_cents FROM category_plans WHERE month = ?1",
         )
@@ -28,21 +20,8 @@ impl PlanStore for SqliteStore {
 
         Ok(MonthlyPlan {
             month: month.to_string(),
-            income_cents,
             category_cents,
         })
-    }
-
-    async fn set_income_plan(&self, month: &str, amount_cents: i64) -> AppResult<()> {
-        sqlx::query(
-            "INSERT INTO monthly_income_plans (month, amount_cents) VALUES (?1, ?2)
-             ON CONFLICT (month) DO UPDATE SET amount_cents = excluded.amount_cents",
-        )
-        .bind(month)
-        .bind(amount_cents)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     async fn set_category_plan(
@@ -68,13 +47,14 @@ impl PlanStore for SqliteStore {
 mod tests {
     use super::*;
     use crate::store::CategoryStore;
-    use crate::BudgetCategory;
+    use crate::{BudgetCategory, CategoryKind};
 
     async fn store_with_rent() -> SqliteStore {
         let store = SqliteStore::open_in_memory().await.unwrap();
         let rent = BudgetCategory {
             id: "rent".into(),
             name: "Rent".into(),
+            kind: CategoryKind::Expense,
         };
         store.insert_category(&rent).await.unwrap();
         store
@@ -87,12 +67,10 @@ mod tests {
             .set_category_plan("2026-12", "rent", 150_000)
             .await
             .unwrap();
-        store.set_income_plan("2026-12", 400_000).await.unwrap();
 
         store.delete_category("rent").await.unwrap();
 
         let plan = store.get_monthly_plan("2026-12").await.unwrap();
-        assert_eq!(plan.income_cents, 400_000);
         assert!(plan.category_cents.is_empty());
     }
 
@@ -116,13 +94,11 @@ mod tests {
         assert_eq!(november.category_cents.get("rent"), Some(&200));
         let december = store.get_monthly_plan("2026-12").await.unwrap();
         assert_eq!(december.category_cents.get("rent"), Some(&300));
-        assert_eq!(
-            store
-                .get_monthly_plan("2027-01")
-                .await
-                .unwrap()
-                .income_cents,
-            0
-        );
+        assert!(store
+            .get_monthly_plan("2027-01")
+            .await
+            .unwrap()
+            .category_cents
+            .is_empty());
     }
 }

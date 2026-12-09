@@ -4,6 +4,7 @@ import { FilterPanel } from "../../components/ui/FilterPanel";
 import { Toast } from "../../components/ui/Toast";
 import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budget";
 import { currentMonth } from "../../domain/transactions";
+import type { NewBudgetCategory } from "../../gen/bindings";
 import { useCategories, useCategoryMutations } from "../../hooks/use-categories";
 import type { CategoryChanges } from "../../hooks/use-categories";
 import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budget";
@@ -34,24 +35,17 @@ export function BudgetPage() {
         [categories.data, monthlyPlan.data, month, transactions.data],
     );
 
-    function saveIncomePlan(amountCents: number) {
-        budgetMutations.setPlannedIncome.mutate({ month, amountCents });
-    }
-
     function saveCategoryPlan(categoryId: string, amountCents: number) {
         budgetMutations.setCategoryPlan.mutate({ month, categoryId, amountCents });
     }
 
-    function addCategory(name: string) {
-        categoryMutations.create.mutate(
-            { name },
-            {
-                onSuccess: () => {
-                    setCategoryDialogOpen(false);
-                    setToast("Category added");
-                },
+    function addCategory(category: NewBudgetCategory) {
+        categoryMutations.create.mutate(category, {
+            onSuccess: () => {
+                setCategoryDialogOpen(false);
+                setToast("Category added");
             },
-        );
+        });
     }
 
     function saveCategoryChanges(changes: CategoryChanges) {
@@ -73,7 +67,6 @@ export function BudgetPage() {
         monthlyPlan.error ??
         transactions.error ??
         categoryMutations.create.error ??
-        budgetMutations.setPlannedIncome.error ??
         budgetMutations.setCategoryPlan.error;
 
     const isLoading = categories.isPending || monthlyPlan.isPending || transactions.isPending;
@@ -133,8 +126,7 @@ export function BudgetPage() {
             ) : (
                 <MonthlyBudgetTable
                     summary={monthlySummary}
-                    saving={budgetMutations.setPlannedIncome.isPending || budgetMutations.setCategoryPlan.isPending}
-                    onIncomePlanChange={saveIncomePlan}
+                    saving={budgetMutations.setCategoryPlan.isPending}
                     onCategoryPlanChange={saveCategoryPlan}
                 />
             )}

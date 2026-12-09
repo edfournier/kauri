@@ -110,6 +110,14 @@ impl TransactionStore for SqliteStore {
         rows.into_iter().map(transaction).collect()
     }
 
+    async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>> {
+        let row = sqlx::query_as::<_, TransactionRow>(GET_SQL)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(transaction).transpose()
+    }
+
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO transactions
@@ -147,11 +155,7 @@ impl TransactionStore for SqliteStore {
             return Ok(None);
         }
 
-        let row = sqlx::query_as::<_, TransactionRow>(GET_SQL)
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(transaction).transpose()
+        self.find_transaction(id).await
     }
 }
 
@@ -159,7 +163,7 @@ impl TransactionStore for SqliteStore {
 mod tests {
     use super::*;
     use crate::store::CategoryStore;
-    use crate::BudgetCategory;
+    use crate::{BudgetCategory, CategoryKind};
 
     fn transaction(
         id: &str,
@@ -197,6 +201,7 @@ mod tests {
         let groceries = BudgetCategory {
             id: "groceries".into(),
             name: "Groceries".into(),
+            kind: CategoryKind::Expense,
         };
         store.insert_category(&groceries).await.unwrap();
 

@@ -2,17 +2,18 @@ import type { BudgetService } from "../../contexts/ServiceContext";
 import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../../gen/bindings";
 
 export const categories: BudgetCategory[] = [
-    { id: "rent", name: "Rent" },
-    { id: "utilities", name: "Utilities" },
-    { id: "internet", name: "Internet" },
-    { id: "insurance", name: "Insurance" },
-    { id: "gas", name: "Gas" },
-    { id: "car-maintenance", name: "Car Maintenance" },
-    { id: "groceries", name: "Groceries" },
-    { id: "discretionary", name: "Discretionary" },
+    { id: "salary", name: "Salary", kind: "income" },
+    { id: "side-work", name: "Side work", kind: "income" },
+    { id: "rent", name: "Rent", kind: "expense" },
+    { id: "utilities", name: "Utilities", kind: "expense" },
+    { id: "internet", name: "Internet", kind: "expense" },
+    { id: "insurance", name: "Insurance", kind: "expense" },
+    { id: "gas", name: "Gas", kind: "expense" },
+    { id: "car-maintenance", name: "Car Maintenance", kind: "expense" },
+    { id: "groceries", name: "Groceries", kind: "expense" },
+    { id: "discretionary", name: "Discretionary", kind: "expense" },
 ];
 
-const plannedIncomeByMonth = new Map<string, number>();
 const categoryPlansByMonth = new Map<string, Record<string, number>>();
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -34,7 +35,11 @@ export class StubBudgetService implements BudgetService {
         if (!name) {
             throw new Error("Enter a category name.");
         }
-        if (categories.some((category) => category.name.toLowerCase() === name.toLowerCase())) {
+        if (
+            categories.some(
+                (category) => category.kind === input.kind && category.name.toLowerCase() === name.toLowerCase(),
+            )
+        ) {
             throw new Error("That category already exists.");
         }
 
@@ -50,7 +55,7 @@ export class StubBudgetService implements BudgetService {
             suffix += 1;
         }
 
-        const category: BudgetCategory = { id, name };
+        const category: BudgetCategory = { id, name, kind: input.kind };
         categories.push(category);
         return { ...category };
     }
@@ -66,7 +71,14 @@ export class StubBudgetService implements BudgetService {
         if (!name) {
             throw new Error("Enter a category name.");
         }
-        if (categories.some((item) => item.id !== categoryId && item.name.toLowerCase() === name.toLowerCase())) {
+        if (
+            categories.some(
+                (item) =>
+                    item.id !== categoryId &&
+                    item.kind === category.kind &&
+                    item.name.toLowerCase() === name.toLowerCase(),
+            )
+        ) {
             throw new Error("That category name is already in use.");
         }
         category.name = name;
@@ -90,15 +102,8 @@ export class StubBudgetService implements BudgetService {
         await pause();
         return {
             month,
-            incomeCents: plannedIncomeByMonth.get(month) ?? 0,
             categoryCents: { ...categoryPlansByMonth.get(month) },
         };
-    }
-
-    async setPlannedIncome(month: string, amountCents: number): Promise<void> {
-        await pause();
-        assertValidPlanAmount(amountCents);
-        plannedIncomeByMonth.set(month, amountCents);
     }
 
     async setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void> {

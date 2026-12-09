@@ -29,3 +29,16 @@ run = "cargo run --manifest-path src-tauri/Cargo.toml --bin export_bindings"
 description = "Format frontend (Prettier) and Rust (rustfmt) code"
 depends = ["install"]
 run = ["npm run format", "cargo fmt --manifest-path src-tauri/Cargo.toml"]
+
+[tasks.wipe-db]
+description = "Delete the local Kauri database (close the app first); it is recreated on next start"
+shell = "bash -c"
+run = '''
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) dir="$APPDATA/com.kauri.budget" ;;
+    Darwin) dir="$HOME/Library/Application Support/com.kauri.budget" ;;
+    *) dir="${XDG_DATA_HOME:-$HOME/.local/share}/com.kauri.budget" ;;
+esac
+rm -f "$dir/kauri.db" "$dir/kauri.db-wal" "$dir/kauri.db-shm"
+echo "Deleted the Kauri database in $dir"
+'''
