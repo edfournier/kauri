@@ -11,11 +11,10 @@ import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { FilterPanel } from "../../components/ui/FilterPanel";
 
-const typeOptions = [
-    { value: "all", label: "All types" },
-    { value: "expense", label: "Expenses" },
-    { value: "income", label: "Income" },
-    { value: "refund", label: "Refunds" },
+const directionOptions = [
+    { value: "all", label: "Money in and out" },
+    { value: "in", label: "Money in" },
+    { value: "out", label: "Money out" },
 ];
 
 const sourceOptions = [
@@ -28,13 +27,13 @@ const sourceOptions = [
 export function TransactionsPage() {
     const month = useTransactionStore((state) => state.month);
     const query = useTransactionStore((state) => state.query);
-    const kind = useTransactionStore((state) => state.kind);
+    const direction = useTransactionStore((state) => state.direction);
     const source = useTransactionStore((state) => state.source);
     const categoryId = useTransactionStore((state) => state.categoryId);
 
     const setMonth = useTransactionStore((state) => state.setMonth);
     const setQuery = useTransactionStore((state) => state.setQuery);
-    const setKind = useTransactionStore((state) => state.setKind);
+    const setDirection = useTransactionStore((state) => state.setDirection);
     const setSource = useTransactionStore((state) => state.setSource);
     const setCategoryId = useTransactionStore((state) => state.setCategoryId);
 
@@ -44,7 +43,7 @@ export function TransactionsPage() {
     const filters: TransactionFilters = {
         month,
         query,
-        kind,
+        direction,
         source,
         categoryId,
     };
@@ -120,15 +119,15 @@ export function TransactionsPage() {
                     </div>
                 </label>
                 <label className="block text-xs font-medium text-stone-600">
-                    Type
+                    Direction
                     <div className="mt-2">
                         <FilterDropdown
-                            value={kind}
-                            options={typeOptions}
-                            ariaLabel="Filter transactions by type"
+                            value={direction}
+                            options={directionOptions}
+                            ariaLabel="Filter transactions by direction"
                             noTopMargin
                             scrollable={false}
-                            onChange={(value) => setKind(value as TransactionFilters["kind"])}
+                            onChange={(value) => setDirection(value as TransactionFilters["direction"])}
                         />
                     </div>
                 </label>

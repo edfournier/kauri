@@ -1,7 +1,7 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
-import type { FinanceTransaction, NewTransaction, SyncResult, TransactionKind } from "../../gen/bindings";
+import type { FinanceTransaction, NewTransaction, SyncResult } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
-import { categoryKindFor } from "../../domain/transactions";
+import { directionOf } from "../../domain/transactions";
 import { categories } from "./budget";
 
 function exampleDate(day: number): string {
@@ -16,8 +16,7 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(27),
             description: "Market Basket",
             merchant: "Market Basket",
-            amountCents: 8642,
-            kind: "expense",
+            amountCents: -8642,
             status: "posted",
             categoryId: "groceries",
             accountLabel: "Example account",
@@ -28,8 +27,7 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(25),
             description: "Electric utility",
             merchant: "National Grid",
-            amountCents: 12840,
-            kind: "expense",
+            amountCents: -12840,
             status: "posted",
             categoryId: "utilities",
             accountLabel: "Manual",
@@ -40,10 +38,20 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(23),
             description: "Dinner with friends",
             merchant: "The Corner Table",
-            amountCents: 6840,
-            kind: "expense",
+            amountCents: -6840,
             status: "posted",
             categoryId: "discretionary",
+            accountLabel: "Example account",
+            source: "demo",
+        },
+        {
+            id: "demo-10",
+            date: exampleDate(21),
+            description: "Grocery return",
+            merchant: "Whole Foods",
+            amountCents: 1299,
+            status: "posted",
+            categoryId: "groceries",
             accountLabel: "Example account",
             source: "demo",
         },
@@ -51,8 +59,7 @@ function makeExamples(): FinanceTransaction[] {
             id: "demo-4",
             date: exampleDate(20),
             description: "Monthly rent",
-            amountCents: 175000,
-            kind: "expense",
+            amountCents: -175000,
             status: "posted",
             categoryId: "rent",
             accountLabel: "Manual",
@@ -63,8 +70,7 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(18),
             description: "Grocery run",
             merchant: "Whole Foods",
-            amountCents: 12476,
-            kind: "expense",
+            amountCents: -12476,
             status: "posted",
             categoryId: "groceries",
             accountLabel: "Example account",
@@ -75,10 +81,9 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(15),
             description: "Paycheck",
             amountCents: 385000,
-            kind: "income",
             status: "posted",
             categoryId: "salary",
-            accountLabel: "Manual income",
+            accountLabel: "Manual",
             source: "demo",
         },
         {
@@ -86,8 +91,7 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(12),
             description: "Gas",
             merchant: "Shell",
-            amountCents: 4320,
-            kind: "expense",
+            amountCents: -4320,
             status: "posted",
             categoryId: "gas",
             accountLabel: "Example account",
@@ -98,8 +102,7 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(8),
             description: "Pharmacy",
             merchant: "CVS",
-            amountCents: 2819,
-            kind: "expense",
+            amountCents: -2819,
             status: "posted",
             categoryId: "discretionary",
             accountLabel: "Example account",
@@ -110,8 +113,7 @@ function makeExamples(): FinanceTransaction[] {
             date: exampleDate(3),
             description: "Coffee shop",
             merchant: "Juniper Coffee",
-            amountCents: 575,
-            kind: "expense",
+            amountCents: -575,
             status: "pending",
             categoryId: "discretionary",
             accountLabel: "Example account",
@@ -120,17 +122,9 @@ function makeExamples(): FinanceTransaction[] {
     ];
 }
 
-function assertCategoryFits(kind: TransactionKind, categoryId: string) {
-    const category = categories.find((item) => item.id === categoryId);
-    if (!category) {
+function assertCategoryExists(categoryId: string) {
+    if (!categories.some((category) => category.id === categoryId)) {
         throw new Error("Category not found.");
-    }
-    if (category.kind !== categoryKindFor(kind)) {
-        throw new Error(
-            category.kind === "income"
-                ? "Expenses and refunds need an expense category."
-                : "Income needs an income category.",
-        );
     }
 }
 
@@ -143,7 +137,10 @@ export class StubTransactionService implements TransactionService {
         await pause();
         return this.transactions
             .filter((transaction) => transaction.date.startsWith(filters.month))
-            .filter((transaction) => filters.kind === "all" || transaction.kind === filters.kind)
+            .filter(
+                (transaction) =>
+                    filters.direction === "all" || directionOf(transaction.amountCents) === filters.direction,
+            )
             .filter((transaction) => filters.source === "all" || transaction.source === filters.source)
             .filter((transaction) => filters.categoryId === "all" || transaction.categoryId === filters.categoryId)
             .filter((transaction) => {
@@ -164,8 +161,11 @@ export class StubTransactionService implements TransactionService {
 
     async createTransaction(input: NewTransaction) {
         await pause();
+        if (!Number.isSafeInteger(input.amountCents) || input.amountCents === 0) {
+            throw new Error("Enter a valid amount.");
+        }
         if (input.categoryId) {
-            assertCategoryFits(input.kind, input.categoryId);
+            assertCategoryExists(input.categoryId);
         }
 
         const transaction: FinanceTransaction = {
@@ -184,7 +184,7 @@ export class StubTransactionService implements TransactionService {
             throw new Error("Transaction not found");
         }
         if (categoryId) {
-            assertCategoryFits(this.transactions[index].kind, categoryId);
+            assertCategoryExists(categoryId);
         }
         const updated = { ...this.transactions[index], categoryId };
         this.transactions = this.transactions.map((transaction, i) => (i === index ? updated : transaction));

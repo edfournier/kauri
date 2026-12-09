@@ -5,10 +5,9 @@ use super::text_enum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
-pub enum TransactionKind {
-    Expense,
-    Income,
-    Refund,
+pub enum TransactionDirection {
+    In,
+    Out,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -26,11 +25,6 @@ pub enum TransactionSource {
     Demo,
 }
 
-text_enum!(TransactionKind {
-    Expense => "expense",
-    Income => "income",
-    Refund => "refund",
-});
 text_enum!(TransactionStatus {
     Posted => "posted",
     Pending => "pending",
@@ -50,7 +44,6 @@ pub struct FinanceTransaction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merchant: Option<String>,
     pub amount_cents: i64,
-    pub kind: TransactionKind,
     pub status: TransactionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
@@ -68,7 +61,6 @@ pub struct NewTransaction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merchant: Option<String>,
     pub amount_cents: i64,
-    pub kind: TransactionKind,
     pub status: TransactionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
@@ -83,7 +75,7 @@ pub struct TransactionQuery {
     pub month: String,
     pub query: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<TransactionKind>,
+    pub direction: Option<TransactionDirection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<TransactionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

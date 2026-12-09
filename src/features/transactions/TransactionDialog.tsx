@@ -1,16 +1,19 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
-import type { BudgetCategory, NewTransaction, TransactionKind } from "../../gen/bindings";
-import { categoryKindFor, today } from "../../domain/transactions";
+import type { BudgetCategory, NewTransaction, TransactionDirection } from "../../gen/bindings";
+import { categoryGroupsFor, today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { Modal } from "../../components/ui/Modal";
 
-const kinds: TransactionKind[] = ["expense", "income", "refund"];
+const directions: { value: TransactionDirection; label: string; placeholder: string }[] = [
+    { value: "out", label: "Money out", placeholder: "e.g. Grocery store" },
+    { value: "in", label: "Money in", placeholder: "e.g. Paycheck or a refund" },
+];
 
-function categoriesFor(kind: TransactionKind, categories: BudgetCategory[]) {
-    return categories.filter((category) => category.kind === categoryKindFor(kind));
+function suggestedCategory(direction: TransactionDirection, categories: BudgetCategory[]) {
+    return categoryGroupsFor(direction, categories)[0]?.categories[0]?.id ?? "";
 }
 
 type TransactionDialogProps = {
@@ -20,22 +23,29 @@ type TransactionDialogProps = {
 };
 
 export function TransactionDialog({ categories, onClose, onSave }: TransactionDialogProps) {
-    const [kind, setKind] = useState<TransactionKind>("expense");
+    const [direction, setDirection] = useState<TransactionDirection>("out");
     const [description, setDescription] = useState("");
     const [date, setDate] = useState(today);
     const [amount, setAmount] = useState("");
+    const [categoryId, setCategoryId] = useState(() => suggestedCategory("out", categories));
+    const [error, setError] = useState("");
 
-    const [categoryId, setCategoryId] = useState(categoriesFor("expense", categories)[0]?.id ?? "");
+    const groups = categoryGroupsFor(direction, categories);
+    const categoryOptions = groups.flatMap((group, index) =>
+        group.categories.map((category) => ({
+            value: category.id,
+            label: index === 0 ? category.name : `${category.name} (${group.kind})`,
+        })),
+    );
 
-    const categoryOptions = categoriesFor(kind, categories);
-
-    function chooseKind(next: TransactionKind) {
-        setKind(next);
-        if (!categoriesFor(next, categories).some((category) => category.id === categoryId)) {
-            setCategoryId(categoriesFor(next, categories)[0]?.id ?? "");
+    function chooseDirection(next: TransactionDirection) {
+        setDirection(next);
+        const preferredKind = next === "in" ? "income" : "expense";
+        const selected = categories.find((category) => category.id === categoryId);
+        if (selected?.kind !== preferredKind) {
+            setCategoryId(suggestedCategory(next, categories));
         }
     }
-    const [error, setError] = useState("");
 
     function submit(event: SyntheticEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -48,26 +58,26 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
             date,
             description: description.trim(),
             merchant: description.trim(),
-            amountCents: cents,
-            kind,
+            amountCents: direction === "in" ? cents : -cents,
             status: "posted",
             categoryId: categoryId || undefined,
-            accountLabel: kind === "income" ? "Manual income" : "Manual",
+            accountLabel: "Manual",
         });
     }
 
     return (
         <Modal title="Add a transaction" onClose={onClose}>
             <form onSubmit={submit} className="space-y-4">
-                <div className="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1">
-                    {kinds.map((value) => (
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+                    {directions.map((option) => (
                         <button
                             type="button"
-                            key={value}
-                            onClick={() => chooseKind(value)}
-                            className={`rounded-lg py-2 text-xs font-medium capitalize ${kind === value ? "bg-white text-emerald-950 shadow-sm" : "text-stone-500"}`}
+                            key={option.value}
+                            aria-pressed={direction === option.value}
+                            onClick={() => chooseDirection(option.value)}
+                            className={`rounded-lg py-2 text-xs font-medium ${direction === option.value ? "bg-white text-emerald-950 shadow-sm" : "text-stone-500"}`}
                         >
-                            {value}
+                            {option.label}
                         </button>
                     ))}
                 </div>
@@ -77,13 +87,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         required
                         value={description}
                         onChange={(event) => setDescription(event.target.value)}
-                        placeholder={
-                            kind === "income"
-                                ? "e.g. Paycheck"
-                                : kind === "refund"
-                                  ? "e.g. Returned item"
-                                  : "e.g. Grocery store"
-                        }
+                        placeholder={directions.find((option) => option.value === direction)?.placeholder}
                         className="form-input"
                     />
                 </Field>
@@ -118,10 +122,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         ariaLabel="Transaction category"
                         noTopMargin
                         onChange={setCategoryId}
-                        options={[
-                            { value: "", label: "Uncategorized" },
-                            ...categoryOptions.map((category) => ({ value: category.id, label: category.name })),
-                        ]}
+                        options={[{ value: "", label: "Uncategorized" }, ...categoryOptions]}
                     />
                 </Field>
                 {error && (
@@ -129,7 +130,9 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         {error}
                     </p>
                 )}
-                <p className="text-xs leading-5 text-stone-500">Add income manually without linking a bank account.</p>
+                <p className="text-xs leading-5 text-stone-500">
+                    For a refund, choose Money in and the expense category it came back to.
+                </p>
                 <div className="flex justify-end gap-2 pt-2">
                     <button type="button" onClick={onClose} className="button-secondary">
                         Cancel

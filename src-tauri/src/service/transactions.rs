@@ -5,17 +5,10 @@ use uuid::Uuid;
 use super::dates::{validated_date, validated_month};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    CategoryKind, FinanceTransaction, NewTransaction, SyncResult, TransactionKind,
-    TransactionQuery, TransactionSource, MAX_SAFE_CENTS,
+    FinanceTransaction, NewTransaction, SyncResult, TransactionQuery, TransactionSource,
+    MAX_SAFE_CENTS,
 };
 use crate::store::{CategoryStore, TransactionStore};
-
-fn category_kind_for(kind: TransactionKind) -> CategoryKind {
-    match kind {
-        TransactionKind::Expense | TransactionKind::Refund => CategoryKind::Expense,
-        TransactionKind::Income => CategoryKind::Income,
-    }
-}
 
 pub struct TransactionService {
     transactions: Arc<dyn TransactionStore>,
@@ -61,12 +54,12 @@ impl TransactionService {
             return Err(AppError::new("Enter an account."));
         }
 
-        if !(0..=MAX_SAFE_CENTS).contains(&input.amount_cents) {
+        if input.amount_cents == 0 || input.amount_cents.unsigned_abs() > MAX_SAFE_CENTS as u64 {
             return Err(AppError::new("Enter a valid amount."));
         }
 
         if let Some(category_id) = &input.category_id {
-            self.check_category(input.kind, category_id).await?;
+            self.check_category(category_id).await?;
         }
 
         let transaction = FinanceTransaction {
@@ -75,7 +68,6 @@ impl TransactionService {
             description,
             merchant: input.merchant,
             amount_cents: input.amount_cents,
-            kind: input.kind,
             status: input.status,
             category_id: input.category_id,
             category_hint: input.category_hint,
@@ -92,12 +84,8 @@ impl TransactionService {
         transaction_id: &str,
         category_id: Option<&str>,
     ) -> AppResult<FinanceTransaction> {
-        let Some(transaction) = self.transactions.find_transaction(transaction_id).await? else {
-            return Err(AppError::new("Transaction not found."));
-        };
-
         if let Some(category_id) = category_id {
-            self.check_category(transaction.kind, category_id).await?;
+            self.check_category(category_id).await?;
         }
 
         self.transactions
@@ -106,19 +94,11 @@ impl TransactionService {
             .ok_or_else(|| AppError::new("Transaction not found."))
     }
 
-    async fn check_category(&self, kind: TransactionKind, category_id: &str) -> AppResult<()> {
-        let Some(category) = self.categories.find_category(category_id).await? else {
-            return Err(AppError::new("Category not found."));
-        };
-
-        if category.kind == category_kind_for(kind) {
-            return Ok(());
+    async fn check_category(&self, category_id: &str) -> AppResult<()> {
+        match self.categories.find_category(category_id).await? {
+            Some(_) => Ok(()),
+            None => Err(AppError::new("Category not found.")),
         }
-
-        Err(AppError::new(match category.kind {
-            CategoryKind::Income => "Expenses and refunds need an expense category.",
-            CategoryKind::Expense => "Income needs an income category.",
-        }))
     }
 
     pub async fn sync_transactions(&self) -> AppResult<SyncResult> {
@@ -132,7 +112,7 @@ impl TransactionService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{BudgetCategory, TransactionStatus};
+    use crate::models::{BudgetCategory, CategoryKind, TransactionStatus};
     use crate::store::SqliteStore;
 
     async fn setup() -> (Arc<SqliteStore>, TransactionService) {
@@ -155,7 +135,6 @@ mod tests {
             description: "Lunch".into(),
             merchant: None,
             amount_cents,
-            kind: TransactionKind::Expense,
             status: TransactionStatus::Posted,
             category_id: category_id.map(Into::into),
             category_hint: None,
@@ -185,13 +164,44 @@ mod tests {
         let (_, service) = setup().await;
 
         assert!(service
-            .create_transaction(new_transaction(Some("missing"), 100))
+            .create_transaction(new_transaction(Some("missing"), -100))
             .await
             .is_err());
         assert!(service
-            .create_transaction(new_transaction(None, -5))
+            .create_transaction(new_transaction(None, 0))
             .await
             .is_err());
+        assert!(service
+            .create_transaction(new_transaction(None, i64::MIN))
+            .await
+            .is_err());
+        assert!(service
+            .create_transaction(new_transaction(None, -MAX_SAFE_CENTS))
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn keeps_the_sign_and_takes_categories_of_either_kind() {
+        let (store, service) = setup().await;
+        add_category(&store, "groceries", CategoryKind::Expense).await;
+        add_category(&store, "salary", CategoryKind::Income).await;
+
+        let refund = service
+            .create_transaction(new_transaction(Some("groceries"), 500))
+            .await
+            .unwrap();
+        let reversed_paycheck = service
+            .create_transaction(new_transaction(Some("salary"), -40_000))
+            .await
+            .unwrap();
+
+        assert_eq!(refund.amount_cents, 500);
+        assert_eq!(reversed_paycheck.amount_cents, -40_000);
+        assert!(service
+            .update_transaction_category(&refund.id, Some("salary"))
+            .await
+            .is_ok());
     }
 
     #[tokio::test]
@@ -221,31 +231,6 @@ mod tests {
             .is_err());
         assert!(service
             .update_transaction_category("missing", None)
-            .await
-            .is_err());
-    }
-
-    #[tokio::test]
-    async fn categories_must_match_the_kind() {
-        let (store, service) = setup().await;
-        add_category(&store, "groceries", CategoryKind::Expense).await;
-        add_category(&store, "salary", CategoryKind::Income).await;
-
-        let mut refund = new_transaction(Some("groceries"), 500);
-        refund.kind = TransactionKind::Refund;
-        let mut paycheck = new_transaction(Some("salary"), 400_000);
-        paycheck.kind = TransactionKind::Income;
-        assert!(service.create_transaction(refund).await.is_ok());
-        let paycheck = service.create_transaction(paycheck).await.unwrap();
-
-        let mut misfiled_income = new_transaction(Some("groceries"), 100);
-        misfiled_income.kind = TransactionKind::Income;
-        let misfiled_expense = new_transaction(Some("salary"), 100);
-        assert!(service.create_transaction(misfiled_income).await.is_err());
-        assert!(service.create_transaction(misfiled_expense).await.is_err());
-
-        assert!(service
-            .update_transaction_category(&paycheck.id, Some("groceries"))
             .await
             .is_err());
     }
@@ -286,7 +271,7 @@ mod tests {
         let query = TransactionQuery {
             month: "".into(),
             query: "".into(),
-            kind: None,
+            direction: None,
             source: None,
             category_id: None,
         };

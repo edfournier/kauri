@@ -1,31 +1,20 @@
 import type { FinanceTransaction } from "../../gen/bindings";
-import { ArrowDownLeft, ArrowUpRight, Undo2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 
 type TransactionIdentityProps = {
     transaction: FinanceTransaction;
 };
 
 export function TransactionIdentity({ transaction }: TransactionIdentityProps) {
-    const Icon = transaction.kind === "income" ? ArrowUpRight : transaction.kind === "expense" ? ArrowDownLeft : Undo2;
-    const iconColor =
-        transaction.kind === "income"
-            ? "text-emerald-800"
-            : transaction.kind === "expense"
-              ? "text-rose-700"
-              : "text-stone-600";
-    const iconBackground =
-        transaction.kind === "income"
-            ? "bg-emerald-50"
-            : transaction.kind === "expense"
-              ? "bg-rose-50"
-              : "bg-[#f3f0e8]";
+    const moneyIn = transaction.amountCents > 0;
+    const Icon = moneyIn ? ArrowUpRight : ArrowDownLeft;
 
     return (
         <div className="flex min-w-0 items-center gap-3">
             <div
-                className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${iconBackground} ${iconColor}`}
+                className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${moneyIn ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-700"}`}
             >
-                <Icon aria-label={`${transaction.kind} transaction`} role="img" className="size-5" />
+                <Icon aria-label={moneyIn ? "Money in" : "Money out"} role="img" className="size-5" />
             </div>
             <div className="min-w-0 truncate text-sm">{transaction.description}</div>
         </div>

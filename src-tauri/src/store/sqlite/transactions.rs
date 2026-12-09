@@ -3,13 +3,13 @@ use async_trait::async_trait;
 use super::{parsed, SqliteStore};
 use crate::store::TransactionStore;
 use crate::{
-    AppResult, FinanceTransaction, TransactionKind, TransactionQuery, TransactionSource,
+    AppResult, FinanceTransaction, TransactionDirection, TransactionQuery, TransactionSource,
     TransactionStatus,
 };
 
 macro_rules! columns {
     () => {
-        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.kind, t.status, t.category_id, t.category_hint, t.account_label, t.source"
+        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.status, t.category_id, t.category_hint, t.account_label, t.source"
     };
 }
 
@@ -19,7 +19,7 @@ const LIST_MONTH_SQL: &str = concat!(
     " FROM transactions t
       LEFT JOIN categories c ON c.id = t.category_id
       WHERE t.date >= ?1 AND t.date < ?1 || '~'
-        AND (?2 IS NULL OR t.kind = ?2)
+        AND (?2 IS NULL OR (?2 = 'in' AND t.amount_cents > 0) OR (?2 = 'out' AND t.amount_cents < 0))
         AND (?3 IS NULL OR t.source = ?3)
         AND (?4 IS NULL OR t.category_id = ?4)
         AND (?5 = '' OR instr(
@@ -49,12 +49,18 @@ type TransactionRow = (
     Option<String>,
     i64,
     String,
-    String,
     Option<String>,
     Option<String>,
     String,
     String,
 );
+
+fn direction_str(direction: TransactionDirection) -> &'static str {
+    match direction {
+        TransactionDirection::In => "in",
+        TransactionDirection::Out => "out",
+    }
+}
 
 fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
     let (
@@ -63,7 +69,6 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
         description,
         merchant,
         amount_cents,
-        kind,
         status,
         category_id,
         category_hint,
@@ -76,7 +81,6 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
         description,
         merchant,
         amount_cents,
-        kind: parsed(&kind, TransactionKind::parse, "kind")?,
         status: parsed(&status, TransactionStatus::parse, "status")?,
         category_id,
         category_hint,
@@ -93,7 +97,7 @@ impl TransactionStore for SqliteStore {
     ) -> AppResult<Vec<FinanceTransaction>> {
         let rows = sqlx::query_as::<_, TransactionRow>(LIST_MONTH_SQL)
             .bind(&query.month)
-            .bind(query.kind.map(TransactionKind::as_str))
+            .bind(query.direction.map(direction_str))
             .bind(query.source.map(TransactionSource::as_str))
             .bind(query.category_id.as_deref())
             .bind(query.query.trim())
@@ -121,15 +125,14 @@ impl TransactionStore for SqliteStore {
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO transactions
-                (id, date, description, merchant, amount_cents, kind, status, category_id, category_hint, account_label, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_label, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(&transaction.id)
         .bind(&transaction.date)
         .bind(&transaction.description)
         .bind(&transaction.merchant)
         .bind(transaction.amount_cents)
-        .bind(transaction.kind.as_str())
         .bind(transaction.status.as_str())
         .bind(&transaction.category_id)
         .bind(&transaction.category_hint)
@@ -176,8 +179,7 @@ mod tests {
             date: date.into(),
             description: description.into(),
             merchant: None,
-            amount_cents: 1_250,
-            kind: TransactionKind::Expense,
+            amount_cents: -1_250,
             status: TransactionStatus::Posted,
             category_id: category_id.map(Into::into),
             category_hint: None,
@@ -190,7 +192,7 @@ mod tests {
         TransactionQuery {
             month: month.into(),
             query: text.into(),
-            kind: None,
+            direction: None,
             source: None,
             category_id: None,
         }
@@ -250,22 +252,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn filters_by_kind_source_and_category() {
+    async fn filters_by_direction_source_and_category() {
         let store = seeded_store().await;
+        let mut refund = transaction("4", "2026-12-12", "Refund", Some("groceries"));
+        refund.amount_cents = 500;
+        store.insert_transaction(&refund).await.unwrap();
 
-        let mut by_kind = query("2026-12", "");
-        by_kind.kind = Some(TransactionKind::Income);
-        assert!(store.list_transactions(&by_kind).await.unwrap().is_empty());
+        let mut money_in = query("2026-12", "");
+        money_in.direction = Some(TransactionDirection::In);
+        let money_in = store.list_transactions(&money_in).await.unwrap();
+        assert_eq!(money_in.len(), 1);
+        assert_eq!(money_in[0].description, "Refund");
+
+        let mut money_out = query("2026-12", "");
+        money_out.direction = Some(TransactionDirection::Out);
+        assert_eq!(store.list_transactions(&money_out).await.unwrap().len(), 2);
 
         let mut by_source = query("2026-12", "");
         by_source.source = Some(TransactionSource::Manual);
-        assert_eq!(store.list_transactions(&by_source).await.unwrap().len(), 2);
+        assert_eq!(store.list_transactions(&by_source).await.unwrap().len(), 3);
 
         let mut by_category = query("2026-12", "");
         by_category.category_id = Some("groceries".into());
         assert_eq!(
             store.list_transactions(&by_category).await.unwrap().len(),
-            1
+            2
         );
     }
 

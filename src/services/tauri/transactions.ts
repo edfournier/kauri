@@ -10,7 +10,7 @@ export class TauriTransactionService implements TransactionService {
             commands.listTransactions({
                 month: filters.month,
                 query: filters.query,
-                kind: filters.kind === "all" ? null : filters.kind,
+                direction: filters.direction === "all" ? null : filters.direction,
                 source: filters.source === "all" ? null : filters.source,
                 categoryId: filters.categoryId === "all" ? null : filters.categoryId,
             }),
