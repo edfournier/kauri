@@ -1,15 +1,32 @@
-import type { CategoryKind, TransactionKind, TransactionSource } from "../gen/bindings";
+import type { BudgetCategory, CategoryKind, TransactionDirection, TransactionSource } from "../gen/bindings";
 
 export type TransactionFilters = {
     month: string;
     query: string;
-    kind: TransactionKind | "all";
+    direction: TransactionDirection | "all";
     source: TransactionSource | "all";
     categoryId: string;
 };
 
-export function categoryKindFor(kind: TransactionKind): CategoryKind {
-    return kind === "income" ? "income" : "expense";
+export function directionOf(amountCents: number): TransactionDirection {
+    return amountCents > 0 ? "in" : "out";
+}
+
+export type CategoryGroup = {
+    kind: CategoryKind;
+    title: string;
+    categories: BudgetCategory[];
+};
+
+export function categoryGroupsFor(direction: TransactionDirection, categories: BudgetCategory[]): CategoryGroup[] {
+    const income = { kind: "income" as const, title: "Income", categories: [] as BudgetCategory[] };
+    const expenses = { kind: "expense" as const, title: "Expenses", categories: [] as BudgetCategory[] };
+    for (const category of categories) {
+        (category.kind === "income" ? income : expenses).categories.push(category);
+    }
+
+    const groups = direction === "in" ? [income, expenses] : [expenses, income];
+    return groups.filter((group) => group.categories.length > 0);
 }
 
 export function formatMoney(cents: number): string {
@@ -17,6 +34,10 @@ export function formatMoney(cents: number): string {
         style: "currency",
         currency: "USD",
     }).format(cents / 100);
+}
+
+export function formatSignedMoney(cents: number): string {
+    return `${cents > 0 ? "+" : "-"}${formatMoney(Math.abs(cents))}`;
 }
 
 export function today(): string {

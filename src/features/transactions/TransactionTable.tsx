@@ -1,5 +1,5 @@
 import type { BudgetCategory, FinanceTransaction } from "../../gen/bindings";
-import { categoryKindFor, formatMoney } from "../../domain/transactions";
+import { directionOf, formatSignedMoney } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
 
@@ -9,13 +9,6 @@ function displayDate(value: string) {
         day: "numeric",
         year: "numeric",
     });
-}
-
-function amountSign(transaction: FinanceTransaction) {
-    if (transaction.kind === "income" || transaction.kind === "refund") {
-        return "+";
-    }
-    return "-";
 }
 
 type TransactionTableProps = {
@@ -61,9 +54,8 @@ export function TransactionTable({
                             <TransactionIdentity transaction={transaction} />
                             <div className="pl-12 text-xs text-stone-600 md:pl-0">
                                 <CategorySelect
-                                    categories={categories.filter(
-                                        (category) => category.kind === categoryKindFor(transaction.kind),
-                                    )}
+                                    categories={categories}
+                                    direction={directionOf(transaction.amountCents)}
                                     value={transaction.categoryId ?? undefined}
                                     transactionDescription={transaction.description}
                                     disabled={savingCategoryId === transaction.id}
@@ -75,10 +67,9 @@ export function TransactionTable({
                             </div>
                             <div className="pl-12 text-xs text-stone-500 md:pl-0">{displayDate(transaction.date)}</div>
                             <div
-                                className={`pl-12 text-sm font-normal tabular-nums md:pl-0 md:text-right ${transaction.kind === "expense" ? "text-rose-700" : "text-emerald-800"}`}
+                                className={`pl-12 text-sm font-normal tabular-nums md:pl-0 md:text-right ${transaction.amountCents < 0 ? "text-rose-700" : "text-emerald-800"}`}
                             >
-                                {amountSign(transaction)}
-                                {formatMoney(transaction.amountCents)}
+                                {formatSignedMoney(transaction.amountCents)}
                                 {transaction.status === "pending" && (
                                     <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
                                         Pending

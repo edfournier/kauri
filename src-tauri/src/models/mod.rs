@@ -14,7 +14,7 @@ pub use plaid::{
     PlaidSettings,
 };
 pub use transactions::{
-    FinanceTransaction, NewTransaction, SyncResult, TransactionKind, TransactionQuery,
+    FinanceTransaction, NewTransaction, SyncResult, TransactionDirection, TransactionQuery,
     TransactionSource, TransactionStatus,
 };
 

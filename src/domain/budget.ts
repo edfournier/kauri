@@ -33,15 +33,17 @@ export function amountOverPlan(line: PlanLine) {
     return line.actualCents - line.plannedCents;
 }
 
-function budgetEffect(transaction: FinanceTransaction): { section: CategoryKind; cents: number } {
-    switch (transaction.kind) {
-        case "income":
-            return { section: "income", cents: transaction.amountCents };
-        case "expense":
-            return { section: "expense", cents: transaction.amountCents };
-        case "refund":
-            return { section: "expense", cents: -transaction.amountCents };
-    }
+function budgetEffect(
+    transaction: FinanceTransaction,
+    categoryKinds: Map<string, CategoryKind>,
+): { section: CategoryKind; cents: number } {
+    const categoryKind = transaction.categoryId ? categoryKinds.get(transaction.categoryId) : undefined;
+    const section = categoryKind ?? (transaction.amountCents > 0 ? "income" : "expense");
+
+    return {
+        section,
+        cents: section === "income" ? transaction.amountCents : -transaction.amountCents,
+    };
 }
 
 function section(
@@ -50,13 +52,14 @@ function section(
     plan: MonthlyPlan,
     transactions: FinanceTransaction[],
 ): BudgetSection {
+    const categoryKinds = new Map(categories.map((category) => [category.id, category.kind]));
     const sectionCategories = categories.filter((category) => category.kind === kind);
     const categoryIds = new Set(sectionCategories.map((category) => category.id));
     const actualByCategory = new Map<string, number>();
     let uncategorizedCents = 0;
 
     for (const transaction of transactions) {
-        const effect = budgetEffect(transaction);
+        const effect = budgetEffect(transaction, categoryKinds);
         if (effect.section !== kind) {
             continue;
         }

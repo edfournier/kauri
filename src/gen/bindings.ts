@@ -83,7 +83,6 @@ export type FinanceTransaction = {
 	description: string,
 	merchant?: string | null,
 	amountCents: number,
-	kind: TransactionKind,
 	status: TransactionStatus,
 	categoryId?: string | null,
 	categoryHint?: string | null,
@@ -106,7 +105,6 @@ export type NewTransaction = {
 	description: string,
 	merchant?: string | null,
 	amountCents: number,
-	kind: TransactionKind,
 	status: TransactionStatus,
 	categoryId?: string | null,
 	categoryHint?: string | null,
@@ -146,12 +144,12 @@ export type SyncResult = {
 	message: string,
 };
 
-export type TransactionKind = "expense" | "income" | "refund";
+export type TransactionDirection = "in" | "out";
 
 export type TransactionQuery = {
 	month: string,
 	query: string,
-	kind?: TransactionKind | null,
+	direction?: TransactionDirection | null,
 	source?: TransactionSource | null,
 	categoryId?: string | null,
 };
