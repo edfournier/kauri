@@ -19,7 +19,10 @@ type BudgetRowProps = {
 };
 
 function differenceColor(differenceCents: number) {
-    return differenceCents >= 0 ? "text-emerald-800" : "text-rose-700";
+    if (differenceCents === 0) {
+        return "text-stone-700";
+    }
+    return differenceCents > 0 ? "text-emerald-800" : "text-rose-700";
 }
 
 function BudgetRow({ label, plan, actualCents, differenceCents, isTotal = false }: BudgetRowProps) {
@@ -38,7 +41,7 @@ function BudgetRow({ label, plan, actualCents, differenceCents, isTotal = false 
                 {formatMoney(actualCents)}
             </td>
             <td
-                className={`px-3 py-0 text-right text-sm tabular-nums sm:px-5 ${cellColor} ${differenceCents === undefined ? "text-stone-700" : differenceColor(differenceCents)}`}
+                className={`px-3 py-0 text-right text-sm tabular-nums sm:px-5 ${cellColor} ${differenceColor(differenceCents ?? 0)}`}
             >
                 {formatMoney(differenceCents ?? 0)}
             </td>
@@ -62,7 +65,7 @@ function Columns() {
 }
 
 const tones = {
-    income: { text: "text-emerald-800", bar: "bg-emerald-400" },
+    income: { text: "text-emerald-800", bar: "bg-emerald-600" },
     expense: { text: "text-rose-700", bar: "bg-rose-400" },
     summary: { text: "text-stone-500", bar: "bg-stone-300" },
 };
@@ -127,7 +130,7 @@ function CategoryRows({
         <tbody>
             {section.lines.length === 0 && (
                 <tr className="border-b border-stone-100">
-                    <td colSpan={4} className="bg-white px-5 py-3 text-sm text-stone-400">
+                    <td colSpan={4} className="bg-white px-5 py-3 text-sm text-stone-400 italic">
                         {emptyText}
                     </td>
                 </tr>
@@ -160,7 +163,7 @@ export function MonthlyBudgetTable({ summary, saving, onCategoryPlanChange }: Mo
         <div className="grid grid-cols-[auto_1fr]">
             <Segment position="first">
                 <thead>
-                    <tr className="border-b border-stone-100 text-[10px] font-semibold tracking-[0.14em] text-stone-400 uppercase">
+                    <tr className="text-[10px] font-semibold tracking-[0.14em] text-stone-400 uppercase">
                         <th scope="col" className="bg-white px-5 py-3 font-semibold">
                             Category
                         </th>
@@ -178,7 +181,7 @@ export function MonthlyBudgetTable({ summary, saving, onCategoryPlanChange }: Mo
             </Segment>
             <Segment label="Income" tone="income">
                 <CategoryRows
-                    emptyText="No income categories yet."
+                    emptyText="No income categories yet. Add one to get started."
                     uncategorizedLabel="Uncategorized income"
                     section={income}
                     saving={saving}
@@ -188,7 +191,7 @@ export function MonthlyBudgetTable({ summary, saving, onCategoryPlanChange }: Mo
             </Segment>
             <Segment label="Expenses" tone="expense">
                 <CategoryRows
-                    emptyText="No expense categories yet."
+                    emptyText="No expense categories yet. Add one to get started."
                     uncategorizedLabel="Uncategorized expenses"
                     section={expenses}
                     saving={saving}
