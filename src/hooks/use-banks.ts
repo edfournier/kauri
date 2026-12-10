@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { accountKeys } from "./use-accounts";
 import { useServices } from "./use-services";
-import type { PlaidLinkSuccess } from "../gen/bindings";
+import type { BankAccountChoice, PlaidLinkSuccess } from "../gen/bindings";
 
 export const bankKeys = {
     all: ["banks"] as const,
@@ -20,19 +21,31 @@ export function useBankMutations() {
 
     const queryClient = useQueryClient();
 
+    const refreshBanks = () =>
+        Promise.all([
+            queryClient.invalidateQueries({ queryKey: bankKeys.all }),
+            queryClient.invalidateQueries({ queryKey: accountKeys.all }),
+        ]);
+
     const linkToken = useMutation({
         mutationFn: () => banks.createLinkToken(),
     });
 
     const connect = useMutation({
-        mutationFn: (link: PlaidLinkSuccess) => banks.connectBank(link),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: bankKeys.all }),
+        mutationFn: (link: PlaidLinkSuccess) => banks.connectPlaidBank(link),
+        onSuccess: refreshBanks,
+    });
+
+    const addAccounts = useMutation({
+        mutationFn: ({ connectionId, choices }: { connectionId: string; choices: BankAccountChoice[] }) =>
+            banks.addBankAccounts(connectionId, choices),
+        onSuccess: refreshBanks,
     });
 
     const disconnect = useMutation({
         mutationFn: (id: string) => banks.disconnectBank(id),
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: bankKeys.all }),
+        onSuccess: refreshBanks,
     });
 
-    return { linkToken, connect, disconnect };
+    return { linkToken, connect, addAccounts, disconnect };
 }

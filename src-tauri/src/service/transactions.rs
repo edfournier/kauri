@@ -8,21 +8,24 @@ use crate::models::{
     FinanceTransaction, NewTransaction, SyncResult, TransactionQuery, TransactionSource,
     MAX_SAFE_CENTS,
 };
-use crate::store::{CategoryStore, TransactionStore};
+use crate::store::{AccountStore, CategoryStore, TransactionStore};
 
 pub struct TransactionService {
     transactions: Arc<dyn TransactionStore>,
     categories: Arc<dyn CategoryStore>,
+    accounts: Arc<dyn AccountStore>,
 }
 
 impl TransactionService {
     pub fn new(
         transactions: Arc<dyn TransactionStore>,
         categories: Arc<dyn CategoryStore>,
+        accounts: Arc<dyn AccountStore>,
     ) -> Self {
         Self {
             transactions,
             categories,
+            accounts,
         }
     }
 
@@ -49,9 +52,13 @@ impl TransactionService {
             return Err(AppError::new("Enter a description."));
         }
 
-        let account_label = input.account_label.trim().to_string();
-        if account_label.is_empty() {
-            return Err(AppError::new("Enter an account."));
+        if self
+            .accounts
+            .find_account(&input.account_id)
+            .await?
+            .is_none()
+        {
+            return Err(AppError::new("Choose an account."));
         }
 
         if input.amount_cents == 0 || input.amount_cents.unsigned_abs() > MAX_SAFE_CENTS as u64 {
@@ -71,7 +78,7 @@ impl TransactionService {
             status: input.status,
             category_id: input.category_id,
             category_hint: input.category_hint,
-            account_label,
+            account_id: input.account_id,
             source: TransactionSource::Manual,
         };
 
@@ -112,12 +119,21 @@ impl TransactionService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{BudgetCategory, CategoryKind, TransactionStatus};
+    use crate::models::{Account, AccountType, BudgetCategory, CategoryKind, TransactionStatus};
     use crate::store::SqliteStore;
 
     async fn setup() -> (Arc<SqliteStore>, TransactionService) {
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        (store.clone(), TransactionService::new(store.clone(), store))
+        let wallet = Account {
+            id: "wallet".into(),
+            name: "Wallet".into(),
+            account_type: AccountType::Cash,
+            link: None,
+        };
+        store.insert_account(&wallet).await.unwrap();
+
+        let service = TransactionService::new(store.clone(), store.clone(), store.clone());
+        (store, service)
     }
 
     async fn add_category(store: &SqliteStore, id: &str, kind: CategoryKind) {
@@ -138,7 +154,7 @@ mod tests {
             status: TransactionStatus::Posted,
             category_id: category_id.map(Into::into),
             category_hint: None,
-            account_label: "Manual".into(),
+            account_id: "wallet".into(),
         }
     }
 
@@ -254,9 +270,9 @@ mod tests {
         blank_description.description = "   ".into();
         assert!(service.create_transaction(blank_description).await.is_err());
 
-        let mut blank_account = new_transaction(None, 100);
-        blank_account.account_label = "".into();
-        assert!(service.create_transaction(blank_account).await.is_err());
+        let mut unknown_account = new_transaction(None, 100);
+        unknown_account.account_id = "missing".into();
+        assert!(service.create_transaction(unknown_account).await.is_err());
     }
 
     #[tokio::test]

@@ -3,7 +3,6 @@ import { KeyRound, Landmark } from "lucide-react";
 import type { PlaidSettings } from "../../gen/bindings";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { usePlaidMutations } from "../../hooks/use-plaid";
-import { BankConnections } from "./BankConnections";
 import { PlaidCredentialsForm } from "./PlaidCredentialsForm";
 
 type PlaidSettingsSectionProps = {
@@ -30,7 +29,8 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
                 <div>
                     <h2 className="text-lg font-semibold text-stone-900">Bank connections</h2>
                     <p className="mt-1 text-sm text-stone-500">
-                        Kauri uses Plaid to import transactions from your banks.
+                        Kauri uses Plaid to import transactions from your banks. Connect a bank from Accounts once your
+                        keys are saved.
                     </p>
                 </div>
             </div>
@@ -40,8 +40,6 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
             ) : (
                 <ManagedPlaidSettings configured={settings.configured} />
             )}
-
-            <BankConnections canConnect={settings.configured} onNotice={onNotice} />
         </section>
     );
 }
@@ -50,7 +48,7 @@ function ManagedPlaidSettings({ configured }: { configured: boolean }) {
     return (
         <p className="rounded-xl bg-stone-50 px-4 py-3 text-sm text-stone-600">
             {configured
-                ? "Plaid is set up for you. You're ready to connect your accounts."
+                ? "Plaid is set up for you. Connect a bank from Accounts."
                 : "Bank connections aren't available yet."}
         </p>
     );
@@ -142,8 +140,8 @@ function ByokPlaidSettings({ settings, onNotice }: PlaidSettingsSectionProps) {
                         mutations.clear.reset();
                     }}
                 >
-                    Kauri won&apos;t be able to connect or sync banks until you add keys again. Connected banks stay
-                    listed.
+                    Kauri won&apos;t be able to connect or sync banks until you add keys again. Connected banks stay on
+                    the Accounts page.
                 </ConfirmDialog>
             )}
         </div>

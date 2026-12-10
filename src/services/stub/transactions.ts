@@ -2,6 +2,7 @@ import type { TransactionService } from "../../contexts/ServiceContext";
 import type { FinanceTransaction, NewTransaction, SyncResult } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
 import { directionOf } from "../../domain/transactions";
+import { accounts } from "./accounts";
 import { categories } from "./budget";
 
 function exampleDate(day: number): string {
@@ -19,7 +20,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -8642,
             status: "posted",
             categoryId: "groceries",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
         {
@@ -30,7 +31,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -12840,
             status: "posted",
             categoryId: "utilities",
-            accountLabel: "Manual",
+            accountId: "checking",
             source: "demo",
         },
         {
@@ -41,7 +42,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -6840,
             status: "posted",
             categoryId: "discretionary",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
         {
@@ -52,7 +53,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 1299,
             status: "posted",
             categoryId: "groceries",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
         {
@@ -62,7 +63,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -175000,
             status: "posted",
             categoryId: "rent",
-            accountLabel: "Manual",
+            accountId: "checking",
             source: "demo",
         },
         {
@@ -73,7 +74,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -12476,
             status: "posted",
             categoryId: "groceries",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
         {
@@ -83,7 +84,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: 385000,
             status: "posted",
             categoryId: "salary",
-            accountLabel: "Manual",
+            accountId: "checking",
             source: "demo",
         },
         {
@@ -94,7 +95,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -4320,
             status: "posted",
             categoryId: "gas",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
         {
@@ -105,7 +106,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -2819,
             status: "posted",
             categoryId: "discretionary",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
         {
@@ -116,7 +117,7 @@ function makeExamples(): FinanceTransaction[] {
             amountCents: -575,
             status: "pending",
             categoryId: "discretionary",
-            accountLabel: "Example account",
+            accountId: "visa",
             source: "demo",
         },
     ];
@@ -145,11 +146,16 @@ export class StubTransactionService implements TransactionService {
             .filter((transaction) => filters.categoryId === "all" || transaction.categoryId === filters.categoryId)
             .filter((transaction) => {
                 const categoryName = categories.find((category) => category.id === transaction.categoryId)?.name ?? "";
+                const accountName = accounts.find((account) => account.id === transaction.accountId)?.name ?? "";
                 const searchable =
-                    `${transaction.description} ${transaction.merchant ?? ""} ${transaction.accountLabel} ${categoryName}`.toLowerCase();
+                    `${transaction.description} ${transaction.merchant ?? ""} ${accountName} ${categoryName}`.toLowerCase();
                 return searchable.includes(filters.query.trim().toLowerCase());
             })
             .sort((a, b) => b.date.localeCompare(a.date));
+    }
+
+    removeAccountTransactions(accountId: string) {
+        this.transactions = this.transactions.filter((transaction) => transaction.accountId !== accountId);
     }
 
     async listTransactionsForYear(year: number) {
@@ -163,6 +169,9 @@ export class StubTransactionService implements TransactionService {
         await pause();
         if (!Number.isSafeInteger(input.amountCents) || input.amountCents === 0) {
             throw new Error("Enter a valid amount.");
+        }
+        if (!accounts.some((account) => account.id === input.accountId)) {
+            throw new Error("Choose an account.");
         }
         if (input.categoryId) {
             assertCategoryExists(input.categoryId);

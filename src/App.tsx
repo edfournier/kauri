@@ -1,7 +1,7 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
-import { CalendarDays, ReceiptText, Settings } from "lucide-react";
+import { CalendarDays, Landmark, ReceiptText, Settings } from "lucide-react";
 import { Brand } from "./components/ui/Brand";
 
 type NavItem = {
@@ -13,6 +13,7 @@ type NavItem = {
 const mainLinks: NavItem[] = [
     { to: "/budget", label: "Budget", icon: CalendarDays },
     { to: "/transactions", label: "Transactions", icon: ReceiptText },
+    { to: "/accounts", label: "Accounts", icon: Landmark },
 ];
 
 const settingsLink: NavItem = { to: "/settings", label: "Settings", icon: Settings };

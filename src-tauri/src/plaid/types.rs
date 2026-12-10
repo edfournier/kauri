@@ -47,12 +47,6 @@ pub struct PlaidAccount {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlaidBalances {
-    #[serde(rename = "available", default, deserialize_with = "optional_cents")]
-    pub available_cents: Option<i64>,
-    #[serde(rename = "current", default, deserialize_with = "optional_cents")]
-    pub current_cents: Option<i64>,
-    #[serde(rename = "limit", default, deserialize_with = "optional_cents")]
-    pub limit_cents: Option<i64>,
     #[serde(default)]
     pub iso_currency_code: Option<String>,
     #[serde(default)]
@@ -130,10 +124,6 @@ fn dollars_to_cents(dollars: f64) -> i64 {
 
 fn cents<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
     f64::deserialize(deserializer).map(dollars_to_cents)
-}
-
-fn optional_cents<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
-    Option::<f64>::deserialize(deserializer).map(|dollars| dollars.map(dollars_to_cents))
 }
 
 #[cfg(test)]

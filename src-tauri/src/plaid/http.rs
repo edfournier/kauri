@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gets_accounts_with_balances_in_cents() {
+    async fn gets_accounts_with_their_currency() {
         let server = respond(
             "/accounts/get",
             json!({ "access_token": "access-sandbox-1" }),
@@ -465,9 +465,7 @@ mod tests {
         let account = &accounts[0];
         assert_eq!(account.account_type, "credit");
         assert_eq!(account.mask.as_deref(), Some("3333"));
-        assert_eq!(account.balances.current_cents, Some(41_050));
-        assert_eq!(account.balances.limit_cents, Some(200_000));
-        assert_eq!(account.balances.available_cents, None);
+        assert_eq!(account.balances.iso_currency_code.as_deref(), Some("USD"));
     }
 
     #[tokio::test]

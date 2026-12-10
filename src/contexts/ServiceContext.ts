@@ -1,5 +1,8 @@
 import { createContext } from "react";
 import type {
+    Account,
+    AccountDetails,
+    BankAccountChoice,
     BankConnection,
     BankDisconnection,
     BudgetCategory,
@@ -17,10 +20,18 @@ import type {
 import type { TransactionFilters } from "../domain/transactions";
 
 export interface Services {
+    accounts: AccountService;
     transactions: TransactionService;
     budgets: BudgetService;
     plaid: PlaidService;
     banks: BankService;
+}
+
+export interface AccountService {
+    listAccounts(): Promise<Account[]>;
+    createAccount(account: AccountDetails): Promise<Account>;
+    updateAccount(accountId: string, changes: AccountDetails): Promise<Account>;
+    deleteAccount(accountId: string): Promise<void>;
 }
 
 export interface TransactionService {
@@ -49,7 +60,8 @@ export interface PlaidService {
 export interface BankService {
     listConnections(): Promise<BankConnection[]>;
     createLinkToken(): Promise<PlaidLinkToken>;
-    connectBank(link: PlaidLinkSuccess): Promise<BankConnection>;
+    connectPlaidBank(link: PlaidLinkSuccess): Promise<BankConnection>;
+    addBankAccounts(connectionId: string, choices: BankAccountChoice[]): Promise<Account[]>;
     disconnectBank(id: string): Promise<BankDisconnection>;
 }
 

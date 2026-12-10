@@ -6,15 +6,33 @@ use async_trait::async_trait;
 
 use crate::error::AppResult;
 use crate::models::{
-    BankConnection, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan, TransactionQuery,
+    Account, BankConnection, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan,
+    TransactionQuery,
 };
+
+#[async_trait]
+pub trait AccountStore: Send + Sync {
+    async fn list_accounts(&self) -> AppResult<Vec<Account>>;
+    async fn find_account(&self, id: &str) -> AppResult<Option<Account>>;
+    async fn find_accounts_by_name(&self, name: &str) -> AppResult<Vec<Account>>;
+    async fn insert_account(&self, account: &Account) -> AppResult<()>;
+    async fn update_account(&self, account: &Account) -> AppResult<bool>;
+    async fn delete_account(&self, id: &str) -> AppResult<bool>;
+}
 
 #[async_trait]
 pub trait BankConnectionStore: Send + Sync {
     async fn list_bank_connections(&self) -> AppResult<Vec<BankConnection>>;
     async fn find_bank_connection(&self, id: &str) -> AppResult<Option<BankConnection>>;
     async fn insert_bank_connection(&self, connection: &BankConnection) -> AppResult<()>;
+    async fn link_new_accounts(&self, links: &[NewLinkedAccount]) -> AppResult<()>;
     async fn delete_bank_connection(&self, id: &str) -> AppResult<bool>;
+}
+
+#[derive(Debug, Clone)]
+pub struct NewLinkedAccount {
+    pub bank_account_id: String,
+    pub account: Account,
 }
 
 #[async_trait]

@@ -1,4 +1,5 @@
-import type { BudgetCategory, FinanceTransaction } from "../../gen/bindings";
+import type { Account, BudgetCategory, FinanceTransaction } from "../../gen/bindings";
+import { accountName } from "../../domain/accounts";
 import { directionOf, formatSignedMoney } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
@@ -13,6 +14,7 @@ function displayDate(value: string) {
 
 type TransactionTableProps = {
     transactions: FinanceTransaction[];
+    accounts: Account[];
     categories: BudgetCategory[];
     savingCategoryId?: string;
     onCategoryChange: (transactionId: string, categoryId?: string) => void;
@@ -20,6 +22,7 @@ type TransactionTableProps = {
 
 export function TransactionTable({
     transactions,
+    accounts,
     categories,
     savingCategoryId,
     onCategoryChange,
@@ -63,7 +66,7 @@ export function TransactionTable({
                                 />
                             </div>
                             <div className="truncate pl-12 text-xs text-stone-500 md:pl-0">
-                                {transaction.accountLabel}
+                                {accountName(accounts, transaction.accountId)}
                             </div>
                             <div className="pl-12 text-xs text-stone-500 md:pl-0">{displayDate(transaction.date)}</div>
                             <div

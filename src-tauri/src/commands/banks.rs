@@ -1,4 +1,7 @@
-use crate::{AppResult, BankConnection, BankDisconnection, PlaidLinkSuccess, PlaidLinkToken};
+use crate::{
+    Account, AppResult, BankAccountChoice, BankConnection, BankDisconnection, PlaidLinkSuccess,
+    PlaidLinkToken,
+};
 use tauri::State;
 
 use crate::BankService;
@@ -16,16 +19,26 @@ pub async fn list_bank_connections(
 #[tauri::command]
 #[specta::specta]
 pub async fn create_plaid_link_token(service: State<'_, BankService>) -> AppResult<PlaidLinkToken> {
-    service.create_link_token(LOCAL_USER_ID).await
+    service.create_plaid_link_token(LOCAL_USER_ID).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn connect_bank(
+pub async fn connect_plaid_bank(
     service: State<'_, BankService>,
     link: PlaidLinkSuccess,
 ) -> AppResult<BankConnection> {
-    service.connect_bank(&link).await
+    service.connect_plaid_bank(&link).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_bank_accounts(
+    service: State<'_, BankService>,
+    connection_id: String,
+    choices: Vec<BankAccountChoice>,
+) -> AppResult<Vec<Account>> {
+    service.add_accounts(&connection_id, &choices).await
 }
 
 #[tauri::command]

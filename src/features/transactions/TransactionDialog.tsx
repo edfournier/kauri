@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
-import type { BudgetCategory, NewTransaction, TransactionDirection } from "../../gen/bindings";
+import type { Account, BudgetCategory, NewTransaction, TransactionDirection } from "../../gen/bindings";
 import { categoryGroupsFor, today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
@@ -17,19 +17,24 @@ function suggestedCategory(direction: TransactionDirection, categories: BudgetCa
 }
 
 type TransactionDialogProps = {
+    accounts: Account[];
     categories: BudgetCategory[];
     onClose: () => void;
     onSave: (transaction: NewTransaction) => void;
 };
 
-export function TransactionDialog({ categories, onClose, onSave }: TransactionDialogProps) {
+export function TransactionDialog({ accounts, categories, onClose, onSave }: TransactionDialogProps) {
     const [direction, setDirection] = useState<TransactionDirection>("out");
     const [description, setDescription] = useState("");
     const [date, setDate] = useState(today);
     const [amount, setAmount] = useState("");
+    const [chosenAccountId, setAccountId] = useState("");
     const [categoryId, setCategoryId] = useState(() => suggestedCategory("out", categories));
     const [error, setError] = useState("");
 
+    const accountId = accounts.some((account) => account.id === chosenAccountId)
+        ? chosenAccountId
+        : (accounts[0]?.id ?? "");
     const groups = categoryGroupsFor(direction, categories);
     const categoryOptions = groups.flatMap((group, index) =>
         group.categories.map((category) => ({
@@ -54,6 +59,10 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
             setError("Add a description, date, and amount greater than zero.");
             return;
         }
+        if (!accountId) {
+            setError("Choose an account.");
+            return;
+        }
         onSave({
             date,
             description: description.trim(),
@@ -61,7 +70,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
             amountCents: direction === "in" ? cents : -cents,
             status: "posted",
             categoryId: categoryId || undefined,
-            accountLabel: "Manual",
+            accountId,
         });
     }
 
@@ -116,6 +125,19 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                         />
                     </Field>
                 </div>
+                <Field label="Account">
+                    {accounts.length ? (
+                        <FilterDropdown
+                            value={accountId}
+                            ariaLabel="Transaction account"
+                            noTopMargin
+                            onChange={setAccountId}
+                            options={accounts.map((account) => ({ value: account.id, label: account.name }))}
+                        />
+                    ) : (
+                        <p className="text-sm text-stone-500">Add an account on the Accounts page first.</p>
+                    )}
+                </Field>
                 <Field label="Category">
                     <FilterDropdown
                         value={categoryId}
@@ -137,7 +159,7 @@ export function TransactionDialog({ categories, onClose, onSave }: TransactionDi
                     <button type="button" onClick={onClose} className="button-secondary">
                         Cancel
                     </button>
-                    <button type="submit" className="button-primary">
+                    <button type="submit" disabled={!accounts.length} className="button-primary disabled:opacity-50">
                         Save transaction
                     </button>
                 </div>

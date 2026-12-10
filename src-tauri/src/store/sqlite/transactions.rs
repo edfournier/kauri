@@ -9,7 +9,7 @@ use crate::{
 
 macro_rules! columns {
     () => {
-        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.status, t.category_id, t.category_hint, t.account_label, t.source"
+        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.status, t.category_id, t.category_hint, t.account_id, t.source"
     };
 }
 
@@ -18,12 +18,13 @@ const LIST_MONTH_SQL: &str = concat!(
     columns!(),
     " FROM transactions t
       LEFT JOIN categories c ON c.id = t.category_id
+      JOIN accounts a ON a.id = t.account_id
       WHERE t.date >= ?1 AND t.date < ?1 || '~'
         AND (?2 IS NULL OR (?2 = 'in' AND t.amount_cents > 0) OR (?2 = 'out' AND t.amount_cents < 0))
         AND (?3 IS NULL OR t.source = ?3)
         AND (?4 IS NULL OR t.category_id = ?4)
         AND (?5 = '' OR instr(
-             lower(t.description || ' ' || coalesce(t.merchant, '') || ' ' || t.account_label || ' ' || coalesce(c.name, '')),
+             lower(t.description || ' ' || coalesce(t.merchant, '') || ' ' || a.name || ' ' || coalesce(c.name, '')),
              lower(?5)) > 0)
       ORDER BY t.date DESC, t.rowid DESC"
 );
@@ -72,7 +73,7 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
         status,
         category_id,
         category_hint,
-        account_label,
+        account_id,
         source,
     ) = row;
     Ok(FinanceTransaction {
@@ -84,7 +85,7 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
         status: parsed(&status, TransactionStatus::parse, "status")?,
         category_id,
         category_hint,
-        account_label,
+        account_id,
         source: parsed(&source, TransactionSource::parse, "source")?,
     })
 }
@@ -125,7 +126,7 @@ impl TransactionStore for SqliteStore {
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO transactions
-                (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_label, source)
+                (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_id, source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(&transaction.id)
@@ -136,7 +137,7 @@ impl TransactionStore for SqliteStore {
         .bind(transaction.status.as_str())
         .bind(&transaction.category_id)
         .bind(&transaction.category_hint)
-        .bind(&transaction.account_label)
+        .bind(&transaction.account_id)
         .bind(transaction.source.as_str())
         .execute(&self.pool)
         .await?;
@@ -165,8 +166,8 @@ impl TransactionStore for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::CategoryStore;
-    use crate::{BudgetCategory, CategoryKind};
+    use crate::store::{AccountStore, CategoryStore};
+    use crate::{Account, AccountType, BudgetCategory, CategoryKind};
 
     fn transaction(
         id: &str,
@@ -183,7 +184,7 @@ mod tests {
             status: TransactionStatus::Posted,
             category_id: category_id.map(Into::into),
             category_hint: None,
-            account_label: "Manual".into(),
+            account_id: "wallet".into(),
             source: TransactionSource::Manual,
         }
     }
@@ -200,6 +201,14 @@ mod tests {
 
     async fn seeded_store() -> SqliteStore {
         let store = SqliteStore::open_in_memory().await.unwrap();
+        let wallet = Account {
+            id: "wallet".into(),
+            name: "Wallet".into(),
+            account_type: AccountType::Cash,
+            link: None,
+        };
+        store.insert_account(&wallet).await.unwrap();
+
         let groceries = BudgetCategory {
             id: "groceries".into(),
             name: "Groceries".into(),
@@ -235,7 +244,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn searches_description_and_category_name_ignoring_case() {
+    async fn searches_description_category_and_account_names_ignoring_case() {
         let store = seeded_store().await;
 
         let by_description = store
@@ -249,6 +258,25 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(by_category_name[0].description, "Lunch");
+
+        let by_account_name = store
+            .list_transactions(&query("2026-12", "wallet"))
+            .await
+            .unwrap();
+        assert_eq!(by_account_name.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_account_deletes_its_transactions() {
+        let store = seeded_store().await;
+
+        store.delete_account("wallet").await.unwrap();
+
+        assert!(store
+            .list_transactions_for_year(2026)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

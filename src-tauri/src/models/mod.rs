@@ -1,10 +1,13 @@
+mod accounts;
 mod banks;
 mod budget;
 mod plaid;
 mod transactions;
 
+pub use accounts::{Account, AccountDetails, AccountLink, AccountType};
 pub use banks::{
-    BankAccount, BankAccountType, BankConnection, BankConnectionStatus, BankDisconnection,
+    BankAccount, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
+    BankConnectionStatus, BankDisconnection, BankProvider, NewAccountFromBank,
 };
 pub use budget::{
     BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory,

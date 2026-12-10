@@ -5,6 +5,10 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
+	listAccounts: (options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("list_accounts", undefined, options),
+	createAccount: (account: AccountDetails, options?: InvokeOptions) => __TAURI_INVOKE<Account>("create_account", { account }, options),
+	updateAccount: (accountId: string, changes: AccountDetails, options?: InvokeOptions) => __TAURI_INVOKE<Account>("update_account", { accountId, changes }, options),
+	deleteAccount: (accountId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_account", { accountId }, options),
 	listCategories: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetCategory[]>("list_categories", undefined, options),
 	createCategory: (category: NewBudgetCategory, options?: InvokeOptions) => __TAURI_INVOKE<BudgetCategory>("create_category", { category }, options),
 	updateCategory: (categoryId: string, changes: BudgetCategoryUpdate, options?: InvokeOptions) => __TAURI_INVOKE<BudgetCategory>("update_category", { categoryId, changes }, options),
@@ -21,11 +25,32 @@ export const commands = {
 	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
 	listBankConnections: (options?: InvokeOptions) => __TAURI_INVOKE<BankConnection[]>("list_bank_connections", undefined, options),
 	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
-	connectBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_bank", { link }, options),
+	connectPlaidBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_plaid_bank", { link }, options),
+	addBankAccounts: (connectionId: string, choices: BankAccountChoice[], options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("add_bank_accounts", { connectionId, choices }, options),
 	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),
 };
 
 /* Types */
+export type Account = {
+	id: string,
+	name: string,
+	accountType: AccountType,
+	link?: AccountLink | null,
+};
+
+export type AccountDetails = {
+	name: string,
+	accountType: AccountType,
+};
+
+export type AccountLink = {
+	connectionId: string,
+	institutionName?: string | null,
+	mask?: string | null,
+};
+
+export type AccountType = "checking" | "savings" | "credit_card" | "cash" | "other";
+
 export type AppError = {
 	message: string,
 };
@@ -33,24 +58,30 @@ export type AppError = {
 export type BankAccount = {
 	id: string,
 	connectionId: string,
-	plaidAccountId: string,
+	accountId?: string | null,
+	externalId: string,
 	name: string,
 	officialName?: string | null,
 	mask?: string | null,
-	accountType: BankAccountType,
-	subtype?: string | null,
-	currentBalanceCents?: number | null,
-	availableBalanceCents?: number | null,
-	limitCents?: number | null,
+	kind: BankAccountKind,
 	isoCurrencyCode?: string | null,
 };
 
-export type BankAccountType = "depository" | "credit" | "loan" | "investment" | "other";
+export type BankAccountChoice = {
+	bankAccountId: string,
+	target: BankAccountTarget,
+};
+
+export type BankAccountKind = "checking" | "savings" | "credit_card" | "loan" | "investment" | "other";
+
+export type BankAccountTarget = {
+	kind: "new",
+} & NewAccountFromBank;
 
 export type BankConnection = {
 	id: string,
-	plaidItemId: string,
-	environment: PlaidEnvironment,
+	provider: BankProvider,
+	externalId: string,
 	institutionId?: string | null,
 	institutionName?: string | null,
 	status: BankConnectionStatus,
@@ -62,8 +93,10 @@ export type BankConnection = {
 export type BankConnectionStatus = "connected" | "reconnect_required";
 
 export type BankDisconnection = {
-	removedFromPlaid: boolean,
+	removedFromProvider: boolean,
 };
+
+export type BankProvider = { kind: "plaid"; environment: PlaidEnvironment };
 
 export type BudgetCategory = {
 	id: string,
@@ -86,13 +119,17 @@ export type FinanceTransaction = {
 	status: TransactionStatus,
 	categoryId?: string | null,
 	categoryHint?: string | null,
-	accountLabel: string,
+	accountId: string,
 	source: TransactionSource,
 };
 
 export type MonthlyPlan = {
 	month: string,
 	categoryCents: { [key in string]: number },
+};
+
+export type NewAccountFromBank = {
+	accountType: AccountType,
 };
 
 export type NewBudgetCategory = {
@@ -108,7 +145,7 @@ export type NewTransaction = {
 	status: TransactionStatus,
 	categoryId?: string | null,
 	categoryHint?: string | null,
-	accountLabel: string,
+	accountId: string,
 };
 
 export type PlaidCredentialMode = "byok" | "managed";

@@ -1,3 +1,4 @@
+mod accounts;
 mod bank_connections;
 mod categories;
 mod plans;

@@ -12,6 +12,12 @@ CREATE TABLE category_plans (
     PRIMARY KEY (month, category_id)
 );
 
+CREATE TABLE accounts (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL COLLATE NOCASE,
+    account_type TEXT NOT NULL CHECK (account_type IN ('checking', 'savings', 'credit_card', 'cash', 'other'))
+);
+
 CREATE TABLE transactions (
     id TEXT PRIMARY KEY NOT NULL,
     date TEXT NOT NULL,
@@ -21,12 +27,13 @@ CREATE TABLE transactions (
     status TEXT NOT NULL CHECK (status IN ('posted', 'pending')),
     category_id TEXT REFERENCES categories (id) ON DELETE SET NULL,
     category_hint TEXT,
-    account_label TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
     source TEXT NOT NULL CHECK (source IN ('manual', 'plaid', 'demo'))
 );
 
 CREATE INDEX transactions_date_idx ON transactions (date);
 CREATE INDEX transactions_category_idx ON transactions (category_id);
+CREATE INDEX transactions_account_idx ON transactions (account_id);
 
 CREATE TABLE settings (
     key TEXT PRIMARY KEY NOT NULL,
@@ -35,28 +42,28 @@ CREATE TABLE settings (
 
 CREATE TABLE bank_connections (
     id TEXT PRIMARY KEY NOT NULL,
-    plaid_item_id TEXT NOT NULL UNIQUE,
-    plaid_environment TEXT NOT NULL CHECK (plaid_environment IN ('sandbox', 'production')),
+    provider TEXT NOT NULL CHECK (provider IN ('plaid')),
+    external_id TEXT NOT NULL,
+    plaid_environment TEXT CHECK (plaid_environment IN ('sandbox', 'production')),
     institution_id TEXT,
     institution_name TEXT,
     status TEXT NOT NULL CHECK (status IN ('connected', 'reconnect_required')),
     sync_cursor TEXT,
     created_at TEXT NOT NULL,
-    last_synced_at TEXT
+    last_synced_at TEXT,
+    UNIQUE (provider, external_id),
+    CHECK ((provider = 'plaid') = (plaid_environment IS NOT NULL))
 );
 
 CREATE TABLE bank_accounts (
     id TEXT PRIMARY KEY NOT NULL,
     connection_id TEXT NOT NULL REFERENCES bank_connections (id) ON DELETE CASCADE,
-    plaid_account_id TEXT NOT NULL,
+    account_id TEXT UNIQUE REFERENCES accounts (id) ON DELETE SET NULL,
+    external_id TEXT NOT NULL,
     name TEXT NOT NULL,
     official_name TEXT,
     mask TEXT,
-    account_type TEXT NOT NULL CHECK (account_type IN ('depository', 'credit', 'loan', 'investment', 'other')),
-    subtype TEXT,
-    current_balance_cents INTEGER,
-    available_balance_cents INTEGER,
-    limit_cents INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('checking', 'savings', 'credit_card', 'loan', 'investment', 'other')),
     iso_currency_code TEXT,
-    UNIQUE (connection_id, plaid_account_id)
+    UNIQUE (connection_id, external_id)
 );
