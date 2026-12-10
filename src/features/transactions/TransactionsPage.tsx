@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Toast } from "../../components/ui/Toast";
 import type { NewTransaction } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
+import { useAccounts } from "../../hooks/use-accounts";
 import { useCategories } from "../../hooks/use-categories";
 import { useTransactionMutations, useTransactions } from "../../hooks/use-transactions";
 import { useTransactionStore } from "./transaction-store";
@@ -51,6 +52,8 @@ export function TransactionsPage() {
     const transactions = useTransactions(filters);
     const categoriesQuery = useCategories();
     const categories = categoriesQuery.data ?? [];
+    const accountsQuery = useAccounts();
+    const accounts = accountsQuery.data ?? [];
 
     const mutations = useTransactionMutations();
 
@@ -72,6 +75,7 @@ export function TransactionsPage() {
     const error =
         transactions.error ??
         categoriesQuery.error ??
+        accountsQuery.error ??
         mutations.create.error ??
         mutations.updateCategory.error ??
         mutations.sync.error;
@@ -178,6 +182,7 @@ export function TransactionsPage() {
                 </div>
             ) : (
                 <TransactionTable
+                    accounts={accounts}
                     transactions={transactions.data ?? []}
                     categories={categories}
                     savingCategoryId={
@@ -197,6 +202,7 @@ export function TransactionsPage() {
 
             {dialogOpen && (
                 <TransactionDialog
+                    accounts={accounts}
                     categories={categories}
                     onClose={() => setDialogOpen(false)}
                     onSave={addTransaction}

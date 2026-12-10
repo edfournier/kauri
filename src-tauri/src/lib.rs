@@ -11,11 +11,12 @@ pub use models::*;
 pub use plaid::*;
 pub use secrets::{EnvSecretStore, KeyringSecretStore, Secret, SecretKey, SecretStore};
 pub use service::{
-    BankService, BudgetService, PlaidCredentialSource, PlaidService, TransactionService,
+    AccountService, BankService, BudgetService, PlaidCredentialSource, PlaidService,
+    TransactionService,
 };
 pub use store::{
-    BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore,
-    TransactionStore,
+    AccountStore, BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore,
+    SqliteStore, TransactionStore,
 };
 
 use std::sync::Arc;
@@ -29,6 +30,10 @@ const DATABASE_FILE: &str = "kauri.db";
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
+            commands::list_accounts,
+            commands::create_account,
+            commands::update_account,
+            commands::delete_account,
             commands::list_categories,
             commands::create_category,
             commands::update_category,
@@ -45,7 +50,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::clear_plaid_credentials,
             commands::list_bank_connections,
             commands::create_plaid_link_token,
-            commands::connect_bank,
+            commands::connect_plaid_bank,
+            commands::add_bank_accounts,
             commands::disconnect_bank,
         ])
         .dangerously_cast_bigints_to_number()
@@ -90,10 +96,12 @@ pub fn run() {
                 plaid_source,
                 plaid_api,
                 store.clone(),
+                store.clone(),
                 secrets,
             ));
+            app.manage(AccountService::new(store.clone()));
             app.manage(BudgetService::new(store.clone(), store.clone()));
-            app.manage(TransactionService::new(store.clone(), store));
+            app.manage(TransactionService::new(store.clone(), store.clone(), store));
             Ok(())
         })
         .run(tauri::generate_context!())

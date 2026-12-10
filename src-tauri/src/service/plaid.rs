@@ -267,7 +267,7 @@ pub(super) mod fake {
         }
     }
 
-    fn plaid_account(account_id: &str, account_type: &str, current_cents: i64) -> PlaidAccount {
+    fn plaid_account(account_id: &str, account_type: &str) -> PlaidAccount {
         PlaidAccount {
             account_id: account_id.into(),
             name: format!("Account {account_id}"),
@@ -276,9 +276,6 @@ pub(super) mod fake {
             account_type: account_type.into(),
             subtype: None,
             balances: PlaidBalances {
-                available_cents: None,
-                current_cents: Some(current_cents),
-                limit_cents: None,
                 iso_currency_code: Some("USD".into()),
                 unofficial_currency_code: None,
             },
@@ -351,10 +348,14 @@ pub(super) mod fake {
                 return Err(PlaidError::Transport("connection reset".into()));
             }
 
+            let mut checking = plaid_account("checking", "depository");
+            checking.subtype = Some("checking".into());
+
             Ok(vec![
-                plaid_account("checking", "depository", 110_000),
-                plaid_account("card", "credit", 41_025),
-                plaid_account("crypto", "other", 0),
+                checking,
+                plaid_account("card", "credit"),
+                plaid_account("crypto", "other"),
+                plaid_account("mortgage", "loan"),
             ])
         }
 

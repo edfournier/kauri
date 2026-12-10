@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::{text_enum, PlaidEnvironment};
+use super::{text_enum, AccountType, PlaidEnvironment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -16,18 +16,34 @@ text_enum!(BankConnectionStatus {
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "lowercase")]
-pub enum BankAccountType {
-    Depository,
-    Credit,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BankProvider {
+    Plaid { environment: PlaidEnvironment },
+}
+
+impl BankProvider {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plaid { .. } => "plaid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BankAccountKind {
+    Checking,
+    Savings,
+    CreditCard,
     Loan,
     Investment,
     Other,
 }
 
-text_enum!(BankAccountType {
-    Depository => "depository",
-    Credit => "credit",
+text_enum!(BankAccountKind {
+    Checking => "checking",
+    Savings => "savings",
+    CreditCard => "credit_card",
     Loan => "loan",
     Investment => "investment",
     Other => "other",
@@ -37,8 +53,8 @@ text_enum!(BankAccountType {
 #[serde(rename_all = "camelCase")]
 pub struct BankConnection {
     pub id: String,
-    pub plaid_item_id: String,
-    pub environment: PlaidEnvironment,
+    pub provider: BankProvider,
+    pub external_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub institution_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,21 +71,15 @@ pub struct BankConnection {
 pub struct BankAccount {
     pub id: String,
     pub connection_id: String,
-    pub plaid_account_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    pub external_id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub official_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<String>,
-    pub account_type: BankAccountType,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subtype: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_balance_cents: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub available_balance_cents: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit_cents: Option<i64>,
+    pub kind: BankAccountKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iso_currency_code: Option<String>,
 }
@@ -77,5 +87,24 @@ pub struct BankAccount {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BankDisconnection {
-    pub removed_from_plaid: bool,
+    pub removed_from_provider: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BankAccountChoice {
+    pub bank_account_id: String,
+    pub target: BankAccountTarget,
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BankAccountTarget {
+    New(NewAccountFromBank),
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NewAccountFromBank {
+    pub account_type: AccountType,
 }

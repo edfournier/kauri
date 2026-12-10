@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, Navigate } from "@tanstack/react-router";
 import type { RouterHistory } from "@tanstack/react-router";
 import App from "./App";
+import { AccountsPage } from "./features/accounts/AccountsPage";
 import { BudgetPage } from "./features/budget/BudgetPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { TransactionsPage } from "./features/transactions/TransactionsPage";
@@ -28,13 +29,19 @@ const transactionsRoute = createRoute({
     component: TransactionsPage,
 });
 
+const accountsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/accounts",
+    component: AccountsPage,
+});
+
 const settingsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/settings",
     component: SettingsPage,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, budgetRoute, transactionsRoute, settingsRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, budgetRoute, transactionsRoute, accountsRoute, settingsRoute]);
 
 export function createAppRouter(history: RouterHistory) {
     return createRouter({ routeTree, history });

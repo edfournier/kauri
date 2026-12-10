@@ -49,7 +49,7 @@ pub struct FinanceTransaction {
     pub category_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_hint: Option<String>,
-    pub account_label: String,
+    pub account_id: String,
     pub source: TransactionSource,
 }
 
@@ -66,7 +66,7 @@ pub struct NewTransaction {
     pub category_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_hint: Option<String>,
-    pub account_label: String,
+    pub account_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

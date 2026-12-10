@@ -16,6 +16,10 @@ description = "Run ESLint and verify Prettier formatting"
 depends = ["install"]
 run = ["npm run lint", "npm run format:check"]
 
+[tasks.test]
+description = "Run the Rust service and store tests"
+run = "cargo test --manifest-path src-tauri/Cargo.toml"
+
 [tasks.start]
 description = "Start the Tauri desktop app"
 depends = ["install"]

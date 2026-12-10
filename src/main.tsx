@@ -4,10 +4,12 @@ import { isTauri } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserHistory, createHashHistory, RouterProvider } from "@tanstack/react-router";
 import { createAppRouter } from "./router";
+import { StubAccountService } from "./services/stub/accounts";
 import { StubBankService } from "./services/stub/banks";
 import { StubBudgetService } from "./services/stub/budget";
 import { StubPlaidService } from "./services/stub/plaid";
 import { StubTransactionService } from "./services/stub/transactions";
+import { TauriAccountService } from "./services/tauri/accounts";
 import { TauriBankService } from "./services/tauri/banks";
 import { TauriBudgetService } from "./services/tauri/budget";
 import { TauriPlaidService } from "./services/tauri/plaid";
@@ -31,17 +33,24 @@ const queryClient = new QueryClient({
 
 function stubServices(): Services {
     const plaid = new StubPlaidService();
+    const transactions = new StubTransactionService();
+    const banks = new StubBankService(plaid);
 
     return {
-        transactions: new StubTransactionService(),
+        accounts: new StubAccountService((accountId) => {
+            transactions.removeAccountTransactions(accountId);
+            banks.unlinkAccount(accountId);
+        }),
+        transactions,
         budgets: new StubBudgetService(),
         plaid,
-        banks: new StubBankService(plaid),
+        banks,
     };
 }
 
 const services: Services = isTauri()
     ? {
+          accounts: new TauriAccountService(),
           transactions: new TauriTransactionService(),
           budgets: new TauriBudgetService(),
           plaid: new TauriPlaidService(),

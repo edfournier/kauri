@@ -1,64 +1,35 @@
+mod plaid;
+
 use std::sync::Arc;
 
-use chrono::{SecondsFormat, Utc};
 use uuid::Uuid;
 
-use super::plaid::{country_codes, plaid_error, PlaidCredentialSource};
+use self::plaid::PlaidBanks;
+use super::plaid::PlaidCredentialSource;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    BankAccount, BankAccountType, BankConnection, BankConnectionStatus, BankDisconnection,
-    PlaidLinkSuccess, PlaidLinkToken,
+    Account, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
+    BankDisconnection, BankProvider, PlaidLinkSuccess, PlaidLinkToken,
 };
-use crate::plaid::{
-    LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentials, PlaidProduct, PublicTokenExchange,
-};
-use crate::secrets::{SecretKey, SecretStore};
-use crate::store::BankConnectionStore;
-
-const LINK_CLIENT_NAME: &str = "Kauri";
-const LINK_LANGUAGE: &str = "en";
-const LINK_PRODUCTS: [PlaidProduct; 1] = [PlaidProduct::Transactions];
-const TRANSACTION_HISTORY_DAYS: u16 = 730;
+use crate::plaid::PlaidApi;
+use crate::secrets::SecretStore;
+use crate::store::{AccountStore, BankConnectionStore, NewLinkedAccount};
 
 pub struct BankService {
-    source: Arc<PlaidCredentialSource>,
-    api: Arc<dyn PlaidApi>,
+    plaid: PlaidBanks,
     connections: Arc<dyn BankConnectionStore>,
-    tokens: Arc<dyn SecretStore>,
+    accounts: Arc<dyn AccountStore>,
 }
 
-fn optional_text(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(String::from)
-}
-
-fn account_type(plaid_type: &str) -> BankAccountType {
-    match plaid_type {
-        "depository" => BankAccountType::Depository,
-        "credit" => BankAccountType::Credit,
-        "loan" => BankAccountType::Loan,
-        "investment" | "brokerage" => BankAccountType::Investment,
-        _ => BankAccountType::Other,
+fn bank_account_name(name: &str) -> String {
+    match name.trim() {
+        "" => "Bank account".to_string(),
+        name => name.to_string(),
     }
 }
 
-fn bank_account(connection_id: &str, account: PlaidAccount) -> BankAccount {
-    BankAccount {
-        id: Uuid::new_v4().to_string(),
-        connection_id: connection_id.to_string(),
-        plaid_account_id: account.account_id,
-        name: account.name,
-        official_name: account.official_name,
-        mask: account.mask,
-        account_type: account_type(&account.account_type),
-        subtype: account.subtype,
-        current_balance_cents: account.balances.current_cents,
-        available_balance_cents: account.balances.available_cents,
-        limit_cents: account.balances.limit_cents,
-        iso_currency_code: account.balances.iso_currency_code,
-    }
+fn can_become_account(kind: BankAccountKind) -> bool {
+    !matches!(kind, BankAccountKind::Loan | BankAccountKind::Investment)
 }
 
 impl BankService {
@@ -66,13 +37,13 @@ impl BankService {
         source: Arc<PlaidCredentialSource>,
         api: Arc<dyn PlaidApi>,
         connections: Arc<dyn BankConnectionStore>,
+        accounts: Arc<dyn AccountStore>,
         tokens: Arc<dyn SecretStore>,
     ) -> Self {
         Self {
-            source,
-            api,
+            plaid: PlaidBanks::new(source, api, tokens),
             connections,
-            tokens,
+            accounts,
         }
     }
 
@@ -80,62 +51,83 @@ impl BankService {
         self.connections.list_bank_connections().await
     }
 
-    pub async fn create_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
-        let credentials = self.source.required_credentials().await?;
-
-        let request = LinkTokenRequest {
-            client_name: LINK_CLIENT_NAME.to_string(),
-            client_user_id: client_user_id.to_string(),
-            language: LINK_LANGUAGE.to_string(),
-            country_codes: country_codes(),
-            products: LINK_PRODUCTS.to_vec(),
-            transactions_days_requested: TRANSACTION_HISTORY_DAYS,
-        };
-
-        let token = self
-            .api
-            .create_link_token(&credentials, &request)
-            .await
-            .map_err(plaid_error)?;
-
-        Ok(PlaidLinkToken {
-            link_token: token.link_token,
-            expiration: token.expiration,
-        })
+    pub async fn create_plaid_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
+        self.plaid.create_link_token(client_user_id).await
     }
 
-    pub async fn connect_bank(&self, link: &PlaidLinkSuccess) -> AppResult<BankConnection> {
-        let credentials = self.source.required_credentials().await?;
+    pub async fn connect_plaid_bank(&self, link: &PlaidLinkSuccess) -> AppResult<BankConnection> {
+        let id = Uuid::new_v4().to_string();
+        let new_bank = self.plaid.link_bank(&id, link).await?;
 
-        let public_token = link.public_token.trim();
-        if public_token.is_empty() {
-            return Err(AppError::new(
-                "Plaid didn't finish connecting the bank. Try connecting again.",
-            ));
+        if let Err(error) = self
+            .connections
+            .insert_bank_connection(&new_bank.connection)
+            .await
+        {
+            self.plaid.forget(new_bank).await;
+            return Err(error);
+        }
+        Ok(new_bank.connection)
+    }
+
+    pub async fn add_accounts(
+        &self,
+        connection_id: &str,
+        choices: &[BankAccountChoice],
+    ) -> AppResult<Vec<Account>> {
+        let Some(connection) = self.connections.find_bank_connection(connection_id).await? else {
+            return Err(AppError::new("That bank is no longer connected."));
+        };
+
+        let mut links: Vec<NewLinkedAccount> = Vec::new();
+        for choice in choices {
+            let Some(bank_account) = connection
+                .accounts
+                .iter()
+                .find(|account| account.id == choice.bank_account_id)
+            else {
+                return Err(AppError::new("That account is no longer at this bank."));
+            };
+            if !can_become_account(bank_account.kind) {
+                return Err(AppError::new(
+                    "Kauri doesn't track loan or investment accounts.",
+                ));
+            }
+            let already_added = bank_account.account_id.is_some()
+                || links
+                    .iter()
+                    .any(|link| link.bank_account_id == bank_account.id);
+            if already_added {
+                return Err(AppError::new(format!(
+                    "{} is already added.",
+                    bank_account.name
+                )));
+            }
+
+            let account = match &choice.target {
+                BankAccountTarget::New(details) => Account {
+                    id: Uuid::new_v4().to_string(),
+                    name: bank_account_name(&bank_account.name),
+                    account_type: details.account_type,
+                    link: None,
+                },
+            };
+
+            links.push(NewLinkedAccount {
+                bank_account_id: bank_account.id.clone(),
+                account,
+            });
         }
 
-        let exchange = self
-            .api
-            .exchange_public_token(&credentials, public_token)
-            .await
-            .map_err(plaid_error)?;
+        self.connections.link_new_accounts(&links).await?;
 
-        match self.save_connection(&credentials, link, &exchange).await {
-            Ok(connection) => Ok(connection),
-            Err(error) => {
-                if let Err(cleanup) = self
-                    .api
-                    .remove_item(&credentials, &exchange.access_token)
-                    .await
-                {
-                    eprintln!(
-                        "couldn't remove Plaid item {} after a failed connection: {cleanup}",
-                        exchange.item_id
-                    );
-                }
-                Err(error)
+        let mut added = Vec::with_capacity(links.len());
+        for link in &links {
+            if let Some(account) = self.accounts.find_account(&link.account.id).await? {
+                added.push(account);
             }
         }
+        Ok(added)
     }
 
     pub async fn disconnect_bank(&self, id: &str) -> AppResult<BankDisconnection> {
@@ -143,82 +135,19 @@ impl BankService {
             return Err(AppError::new("That bank is no longer connected."));
         };
 
-        let token_key = SecretKey::plaid_access_token(&connection.id);
-        let removed_from_plaid = self.remove_plaid_item(&connection, &token_key).await?;
+        let removed_from_provider = match connection.provider {
+            BankProvider::Plaid { environment } => {
+                self.plaid.disconnect(&connection.id, environment).await?
+            }
+        };
 
-        self.tokens.delete(&token_key).await?;
         self.connections
             .delete_bank_connection(&connection.id)
             .await?;
 
-        Ok(BankDisconnection { removed_from_plaid })
-    }
-
-    async fn remove_plaid_item(
-        &self,
-        connection: &BankConnection,
-        token_key: &SecretKey,
-    ) -> AppResult<bool> {
-        let credentials = self.source.credentials().await?;
-        let access_token = self.tokens.get(token_key).await?;
-
-        let (Some(credentials), Some(access_token)) = (credentials, access_token) else {
-            return Ok(false);
-        };
-        if credentials.environment != connection.environment {
-            return Ok(false);
-        }
-
-        match self.api.remove_item(&credentials, &access_token).await {
-            Ok(()) => Ok(true),
-            Err(error) if error.is_item_gone() => Ok(true),
-            Err(error) => Err(plaid_error(error)),
-        }
-    }
-
-    async fn save_connection(
-        &self,
-        credentials: &PlaidCredentials,
-        link: &PlaidLinkSuccess,
-        exchange: &PublicTokenExchange,
-    ) -> AppResult<BankConnection> {
-        let accounts = self
-            .api
-            .get_accounts(credentials, &exchange.access_token)
-            .await
-            .map_err(plaid_error)?;
-
-        let id = Uuid::new_v4().to_string();
-        let accounts = accounts
-            .into_iter()
-            .map(|account| bank_account(&id, account))
-            .collect();
-        let connection = BankConnection {
-            id,
-            plaid_item_id: exchange.item_id.clone(),
-            environment: credentials.environment,
-            institution_id: optional_text(link.institution_id.as_deref()),
-            institution_name: optional_text(link.institution_name.as_deref()),
-            status: BankConnectionStatus::Connected,
-            created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
-            last_synced_at: None,
-            accounts,
-        };
-
-        let token_key = SecretKey::plaid_access_token(&connection.id);
-        self.tokens.set(&token_key, &exchange.access_token).await?;
-
-        if let Err(error) = self.connections.insert_bank_connection(&connection).await {
-            if let Err(cleanup) = self.tokens.delete(&token_key).await {
-                eprintln!(
-                    "couldn't remove the access token for connection {}: {cleanup}",
-                    connection.id
-                );
-            }
-            return Err(error);
-        }
-
-        Ok(connection)
+        Ok(BankDisconnection {
+            removed_from_provider,
+        })
     }
 }
 
@@ -227,11 +156,16 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::models::{PlaidCredentialsInput, PlaidEnvironment};
+    use crate::models::{
+        AccountType, BankAccount, BankConnectionStatus, NewAccountFromBank, PlaidCredentialsInput,
+        PlaidEnvironment,
+    };
+    use crate::plaid::PlaidProduct;
     use crate::secrets::KeyringSecretStore;
+    use crate::secrets::SecretKey;
     use crate::service::plaid::fake::{keyring, managed_source, FakePlaidApi};
     use crate::service::PlaidService;
-    use crate::store::SqliteStore;
+    use crate::store::{AccountStore, SqliteStore};
 
     struct Banks {
         service: BankService,
@@ -251,7 +185,13 @@ mod tests {
         });
 
         Banks {
-            service: BankService::new(source.clone(), api.clone(), store.clone(), secrets.clone()),
+            service: BankService::new(
+                source.clone(),
+                api.clone(),
+                store.clone(),
+                store.clone(),
+                secrets.clone(),
+            ),
             keys: PlaidService::new(source, api.clone()),
             api,
             secrets,
@@ -277,7 +217,13 @@ mod tests {
         let source = Arc::new(managed_source(vars, environment));
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
 
-        BankService::new(source, Arc::new(FakePlaidApi::default()), store, keyring())
+        BankService::new(
+            source,
+            Arc::new(FakePlaidApi::default()),
+            store.clone(),
+            store,
+            keyring(),
+        )
     }
 
     fn link(public_token: &str) -> PlaidLinkSuccess {
@@ -293,9 +239,9 @@ mod tests {
         let Banks { service, .. } = banks().await;
         let unconfigured_server = managed(&[], None).await;
 
-        let byok_error = service.create_link_token("local").await.unwrap_err();
+        let byok_error = service.create_plaid_link_token("local").await.unwrap_err();
         let managed_error = unconfigured_server
-            .create_link_token("user-1")
+            .create_plaid_link_token("user-1")
             .await
             .unwrap_err();
 
@@ -307,7 +253,7 @@ mod tests {
     async fn creates_link_tokens_with_stored_keys_for_the_given_user() {
         let Banks { service, api, .. } = configured().await;
 
-        let token = service.create_link_token("local").await.unwrap();
+        let token = service.create_plaid_link_token("local").await.unwrap();
 
         assert_eq!(token.link_token, "link-sandbox-token");
 
@@ -333,7 +279,7 @@ mod tests {
         )
         .await;
 
-        let token = service.create_link_token("user-1").await.unwrap();
+        let token = service.create_plaid_link_token("user-1").await.unwrap();
 
         assert_eq!(token.link_token, "link-production-token");
     }
@@ -343,12 +289,17 @@ mod tests {
         let Banks { service, store, .. } = configured().await;
 
         let connection = service
-            .connect_bank(&link(" public-sandbox-1 "))
+            .connect_plaid_bank(&link(" public-sandbox-1 "))
             .await
             .unwrap();
 
-        assert_eq!(connection.plaid_item_id, "item-1");
-        assert_eq!(connection.environment, PlaidEnvironment::Sandbox);
+        assert_eq!(connection.external_id, "item-1");
+        assert_eq!(
+            connection.provider,
+            BankProvider::Plaid {
+                environment: PlaidEnvironment::Sandbox
+            }
+        );
         assert_eq!(connection.status, BankConnectionStatus::Connected);
         assert_eq!(connection.institution_id.as_deref(), Some("ins_109508"));
         assert_eq!(
@@ -356,27 +307,172 @@ mod tests {
             Some("First Platypus Bank")
         );
 
-        let types: Vec<_> = connection
+        let kinds: Vec<_> = connection
             .accounts
             .iter()
-            .map(|account| account.account_type)
+            .map(|account| (account.external_id.as_str(), account.kind))
             .collect();
         assert_eq!(
-            types,
+            kinds,
             [
-                BankAccountType::Depository,
-                BankAccountType::Credit,
-                BankAccountType::Other
+                ("checking", BankAccountKind::Checking),
+                ("card", BankAccountKind::CreditCard),
+                ("crypto", BankAccountKind::Other),
+                ("mortgage", BankAccountKind::Loan)
             ]
         );
-        assert_eq!(connection.accounts[0].current_balance_cents, Some(110_000));
-        assert!(connection
-            .accounts
-            .iter()
-            .all(|account| account.connection_id == connection.id));
+        assert!(connection.accounts.iter().all(|account| {
+            account.connection_id == connection.id && account.account_id.is_none()
+        }));
+        assert!(store.list_accounts().await.unwrap().is_empty());
 
         let stored = store.find_bank_connection(&connection.id).await.unwrap();
         assert_eq!(stored, Some(connection));
+    }
+
+    fn new_account(bank_account: &BankAccount) -> BankAccountChoice {
+        BankAccountChoice {
+            bank_account_id: bank_account.id.clone(),
+            target: BankAccountTarget::New(NewAccountFromBank {
+                account_type: AccountType::Checking,
+            }),
+        }
+    }
+
+    async fn connected() -> (Banks, BankConnection) {
+        let banks = configured().await;
+        let connection = banks
+            .service
+            .connect_plaid_bank(&link("public-sandbox-1"))
+            .await
+            .unwrap();
+        (banks, connection)
+    }
+
+    #[tokio::test]
+    async fn chosen_accounts_become_linked_kauri_accounts_and_the_rest_are_skipped() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let checking = &connection.accounts[0];
+
+        let added = service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap();
+
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].name, "Account checking");
+        assert_eq!(added[0].account_type, AccountType::Checking);
+        let link = added[0].link.as_ref().unwrap();
+        assert_eq!(link.connection_id, connection.id);
+        assert_eq!(store.list_accounts().await.unwrap(), added);
+
+        let stored = store
+            .find_bank_connection(&connection.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let linked: Vec<_> = stored
+            .accounts
+            .iter()
+            .map(|account| account.account_id.as_deref())
+            .collect();
+        assert_eq!(linked, [Some(added[0].id.as_str()), None, None, None]);
+    }
+
+    #[tokio::test]
+    async fn loans_and_investments_cant_become_accounts() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let mortgage = &connection.accounts[3];
+
+        let error = service
+            .add_accounts(&connection.id, &[new_account(mortgage)])
+            .await
+            .unwrap_err();
+
+        assert!(error.message.contains("loan or investment"));
+        assert!(store.list_accounts().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_account_can_only_be_added_once() {
+        let (Banks { service, .. }, connection) = connected().await;
+        let checking = &connection.accounts[0];
+
+        let twice_in_one_go = service
+            .add_accounts(
+                &connection.id,
+                &[new_account(checking), new_account(checking)],
+            )
+            .await
+            .unwrap_err();
+        service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap();
+        let again = service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap_err();
+
+        assert!(twice_in_one_go.message.contains("already added"));
+        assert!(again.message.contains("already added"));
+    }
+
+    #[tokio::test]
+    async fn linked_accounts_take_the_bank_name_even_when_another_account_has_it() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        store
+            .insert_account(&Account {
+                id: "mine".into(),
+                name: "Account checking".into(),
+                account_type: AccountType::Cash,
+                link: None,
+            })
+            .await
+            .unwrap();
+
+        let added = service
+            .add_accounts(&connection.id, &[new_account(&connection.accounts[0])])
+            .await
+            .unwrap();
+
+        assert_eq!(added[0].name, "Account checking");
+        assert_eq!(store.list_accounts().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn adding_needs_a_connected_bank_and_one_of_its_accounts() {
+        let (Banks { service, .. }, connection) = connected().await;
+        let mut elsewhere = connection.accounts[0].clone();
+        elsewhere.id = "elsewhere".into();
+
+        let unknown_bank = service
+            .add_accounts("missing", &[new_account(&connection.accounts[0])])
+            .await
+            .unwrap_err();
+        let unknown_account = service
+            .add_accounts(&connection.id, &[new_account(&elsewhere)])
+            .await
+            .unwrap_err();
+
+        assert!(unknown_bank.message.contains("no longer connected"));
+        assert!(unknown_account.message.contains("no longer at this bank"));
+    }
+
+    #[tokio::test]
+    async fn disconnecting_keeps_the_accounts_as_unlinked_accounts() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let choices: Vec<_> = connection.accounts[..3].iter().map(new_account).collect();
+        service
+            .add_accounts(&connection.id, &choices)
+            .await
+            .unwrap();
+
+        service.disconnect_bank(&connection.id).await.unwrap();
+
+        let accounts = store.list_accounts().await.unwrap();
+        assert_eq!(accounts.len(), 3);
+        assert!(accounts.iter().all(|account| account.link.is_none()));
     }
 
     #[tokio::test]
@@ -389,7 +485,7 @@ mod tests {
         } = configured().await;
 
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
 
@@ -412,12 +508,12 @@ mod tests {
 
         let missing_keys = unconfigured
             .service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap_err();
         let blank_token = configured
             .service
-            .connect_bank(&link("  "))
+            .connect_plaid_bank(&link("  "))
             .await
             .unwrap_err();
 
@@ -442,7 +538,7 @@ mod tests {
         api.accounts_fail.store(true, Ordering::SeqCst);
 
         assert!(service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .is_err());
 
@@ -463,11 +559,11 @@ mod tests {
             ..
         } = configured().await;
         let first = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
 
-        let duplicate = service.connect_bank(&link("public-sandbox-2")).await;
+        let duplicate = service.connect_plaid_bank(&link("public-sandbox-2")).await;
 
         assert!(duplicate.is_err());
         assert!(secrets
@@ -488,7 +584,7 @@ mod tests {
         assert!(service.list_connections().await.unwrap().is_empty());
 
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
 
@@ -516,13 +612,13 @@ mod tests {
             ..
         } = configured().await;
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
-        assert!(result.removed_from_plaid);
+        assert!(result.removed_from_provider);
         assert_eq!(
             *api.removed_access_tokens.lock().unwrap(),
             ["access-sandbox-1"]
@@ -550,7 +646,7 @@ mod tests {
             ..
         } = configured().await;
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
         api.remove_unreachable.store(true, Ordering::SeqCst);
@@ -570,14 +666,14 @@ mod tests {
             ..
         } = configured().await;
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
         api.remove_finds_no_item.store(true, Ordering::SeqCst);
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
-        assert!(result.removed_from_plaid);
+        assert!(result.removed_from_provider);
         assert!(store.list_bank_connections().await.unwrap().is_empty());
     }
 
@@ -591,14 +687,14 @@ mod tests {
             store,
         } = configured().await;
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
         keys.clear_credentials().await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
-        assert!(!result.removed_from_plaid);
+        assert!(!result.removed_from_provider);
         assert!(api.removed_access_tokens.lock().unwrap().is_empty());
         assert!(token_for(&secrets, &connection).await.is_none());
         assert!(store.list_bank_connections().await.unwrap().is_empty());
@@ -614,7 +710,7 @@ mod tests {
             ..
         } = configured().await;
         let connection = service
-            .connect_bank(&link("public-sandbox-1"))
+            .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap();
         keys.save_credentials(&PlaidCredentialsInput {
@@ -627,7 +723,7 @@ mod tests {
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
-        assert!(!result.removed_from_plaid);
+        assert!(!result.removed_from_provider);
         assert!(api.removed_access_tokens.lock().unwrap().is_empty());
         assert!(store.list_bank_connections().await.unwrap().is_empty());
     }
