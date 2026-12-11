@@ -15,7 +15,7 @@ export function AddAccountMethodDialog({ onManual, onPlaid, onClose }: AddAccoun
                 <MethodButton
                     icon={<Landmark aria-hidden="true" className="size-5" />}
                     title="Connect a bank"
-                    description="Sign in through Plaid, then choose which of its accounts to add."
+                    description="Sign in through Plaid and choose which accounts to add."
                     onClick={onPlaid}
                 />
                 <MethodButton

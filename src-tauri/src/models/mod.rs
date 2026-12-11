@@ -6,19 +6,16 @@ mod transactions;
 
 pub use accounts::{Account, AccountDetails, AccountLink, AccountType};
 pub use banks::{
-    BankAccount, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
-    BankConnectionStatus, BankDisconnection, BankProvider, NewAccountFromBank,
+    BankAccount, BankAccountChanges, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
+    BankConnectionStatus, BankDisconnection, BankProvider, ExistingAccountForBank, NewAccountFromBank,
 };
-pub use budget::{
-    BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory,
-};
+pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};
 pub use plaid::{
-    PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken,
-    PlaidSettings,
+    PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken, PlaidSettings,
 };
 pub use transactions::{
-    FinanceTransaction, NewTransaction, SyncResult, TransactionDirection, TransactionQuery,
-    TransactionSource, TransactionStatus,
+    FinanceTransaction, NewTransaction, SyncResult, TransactionDirection, TransactionQuery, TransactionSource,
+    TransactionStatus,
 };
 
 pub const MAX_SAFE_CENTS: i64 = 9_007_199_254_740_991;

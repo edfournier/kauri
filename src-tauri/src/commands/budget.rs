@@ -30,19 +30,13 @@ pub async fn update_category(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_category(
-    service: State<'_, BudgetService>,
-    category_id: String,
-) -> AppResult<()> {
+pub async fn delete_category(service: State<'_, BudgetService>, category_id: String) -> AppResult<()> {
     service.delete_category(&category_id).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_monthly_plan(
-    service: State<'_, BudgetService>,
-    month: String,
-) -> AppResult<MonthlyPlan> {
+pub async fn get_monthly_plan(service: State<'_, BudgetService>, month: String) -> AppResult<MonthlyPlan> {
     service.get_monthly_plan(&month).await
 }
 
@@ -54,7 +48,5 @@ pub async fn set_category_plan(
     category_id: String,
     amount_cents: i64,
 ) -> AppResult<()> {
-    service
-        .set_category_plan(&month, &category_id, amount_cents)
-        .await
+    service.set_category_plan(&month, &category_id, amount_cents).await
 }

@@ -5,8 +5,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
 use super::types::{
-    LinkToken, LinkTokenRequest, PlaidAccount, PlaidProduct, PublicTokenExchange,
-    TransactionsSyncPage,
+    LinkToken, LinkTokenRequest, PlaidAccount, PlaidProduct, PublicTokenExchange, TransactionsSyncPage,
 };
 use super::{PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidResult};
 use crate::models::PlaidEnvironment;
@@ -88,10 +87,7 @@ impl HttpPlaidClient {
             .build()
             .map_err(transport)?;
 
-        Ok(Self {
-            http,
-            base_url: None,
-        })
+        Ok(Self { http, base_url: None })
     }
 
     #[cfg(test)]
@@ -138,20 +134,14 @@ impl HttpPlaidClient {
 
         match serde_json::from_slice::<PlaidApiError>(&bytes) {
             Ok(error) => Err(PlaidError::Api(error)),
-            Err(_) => Err(PlaidError::UnexpectedResponse(format!(
-                "{path} returned HTTP {status}"
-            ))),
+            Err(_) => Err(PlaidError::UnexpectedResponse(format!("{path} returned HTTP {status}"))),
         }
     }
 }
 
 #[async_trait]
 impl PlaidApi for HttpPlaidClient {
-    async fn verify_credentials(
-        &self,
-        credentials: &PlaidCredentials,
-        country_codes: &[String],
-    ) -> PlaidResult<()> {
+    async fn verify_credentials(&self, credentials: &PlaidCredentials, country_codes: &[String]) -> PlaidResult<()> {
         let body = InstitutionsBody {
             count: 1,
             offset: 0,
@@ -191,9 +181,7 @@ impl PlaidApi for HttpPlaidClient {
     ) -> PlaidResult<PublicTokenExchange> {
         let body = PublicTokenBody { public_token };
 
-        let response: PublicTokenResponse = self
-            .post(credentials, "/item/public_token/exchange", &body)
-            .await?;
+        let response: PublicTokenResponse = self.post(credentials, "/item/public_token/exchange", &body).await?;
 
         Ok(PublicTokenExchange {
             access_token: Secret::new(response.access_token),
@@ -229,17 +217,12 @@ impl PlaidApi for HttpPlaidClient {
         self.post(credentials, "/transactions/sync", &body).await
     }
 
-    async fn remove_item(
-        &self,
-        credentials: &PlaidCredentials,
-        access_token: &Secret,
-    ) -> PlaidResult<()> {
+    async fn remove_item(&self, credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<()> {
         let body = AccessTokenBody {
             access_token: access_token.expose(),
         };
 
-        self.post::<_, IgnoredAny>(credentials, "/item/remove", &body)
-            .await?;
+        self.post::<_, IgnoredAny>(credentials, "/item/remove", &body).await?;
         Ok(())
     }
 }
@@ -261,11 +244,7 @@ mod tests {
         }
     }
 
-    async fn respond(
-        route: &str,
-        expected_body: serde_json::Value,
-        response: ResponseTemplate,
-    ) -> MockServer {
+    async fn respond(route: &str, expected_body: serde_json::Value, response: ResponseTemplate) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(route))
@@ -396,10 +375,7 @@ mod tests {
             transactions_days_requested: 730,
         };
 
-        let token = client
-            .create_link_token(&credentials(), &request)
-            .await
-            .unwrap();
+        let token = client.create_link_token(&credentials(), &request).await.unwrap();
 
         assert_eq!(token.link_token, "link-sandbox-123");
         assert_eq!(token.expiration, "2026-12-07T02:00:00Z");
@@ -550,19 +526,12 @@ mod tests {
 
         let client = HttpPlaidClient::with_base_url(server.uri());
         let page = client
-            .sync_transactions(
-                &credentials(),
-                &Secret::new("access-sandbox-1"),
-                Some("cursor-2"),
-            )
+            .sync_transactions(&credentials(), &Secret::new("access-sandbox-1"), Some("cursor-2"))
             .await
             .unwrap();
 
         assert_eq!(page.next_cursor, "cursor-3");
-        assert_eq!(
-            page.transactions_update_status,
-            TransactionsUpdateStatus::Unknown
-        );
+        assert_eq!(page.transactions_update_status, TransactionsUpdateStatus::Unknown);
     }
 
     #[tokio::test]

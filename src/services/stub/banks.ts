@@ -2,7 +2,7 @@ import type { BankService } from "../../contexts/ServiceContext";
 import type {
     Account,
     BankAccount,
-    BankAccountChoice,
+    BankAccountChanges,
     BankConnection,
     BankDisconnection,
     PlaidLinkSuccess,
@@ -109,19 +109,38 @@ export class StubBankService implements BankService {
         return connection;
     }
 
-    async addBankAccounts(connectionId: string, choices: BankAccountChoice[]): Promise<Account[]> {
+    async updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]> {
         await pause();
         const connection = this.connections.find((item) => item.id === connectionId);
         if (!connection) {
             throw new Error("That bank is no longer connected.");
         }
-
-        const added: { bankAccount: BankAccount; account: Account }[] = [];
-        for (const choice of choices) {
-            const bankAccount = connection.accounts.find((account) => account.id === choice.bankAccountId);
+        const bankAccountFor = (id: string) => {
+            const bankAccount = connection.accounts.find((account) => account.id === id);
             if (!bankAccount) {
                 throw new Error("That account is no longer at this bank.");
             }
+            return bankAccount;
+        };
+
+        const unlinking: BankAccount[] = [];
+        for (const id of changes.unlink) {
+            const bankAccount = bankAccountFor(id);
+            if (!bankAccount.accountId) {
+                throw new Error(`${bankAccount.name} isn't added.`);
+            }
+            if (unlinking.includes(bankAccount)) {
+                throw new Error(`${bankAccount.name} is already being removed.`);
+            }
+            if (changes.add.some((choice) => choice.bankAccountId === id)) {
+                throw new Error(`${bankAccount.name} can't be removed and added in the same change.`);
+            }
+            unlinking.push(bankAccount);
+        }
+
+        const added: { bankAccount: BankAccount; account: Account }[] = [];
+        for (const choice of changes.add) {
+            const bankAccount = bankAccountFor(choice.bankAccountId);
             if (!canBecomeAccount(bankAccount)) {
                 throw new Error("Kauri doesn't track loan or investment accounts.");
             }
@@ -129,22 +148,44 @@ export class StubBankService implements BankService {
                 throw new Error(`${bankAccount.name} is already added.`);
             }
 
-            const account: Account = {
-                id: crypto.randomUUID(),
-                name: bankAccount.name.trim() || "Bank account",
-                accountType: choice.target.accountType,
-                link: {
-                    connectionId,
-                    institutionName: connection.institutionName,
-                    mask: bankAccount.mask,
-                },
-            };
-            added.push({ bankAccount, account });
+            const link = { connectionId, institutionName: connection.institutionName, mask: bankAccount.mask };
+            const name = bankAccount.name.trim() || "Bank account";
+            const { target } = choice;
+
+            if (target.kind === "new") {
+                added.push({
+                    bankAccount,
+                    account: { id: crypto.randomUUID(), name, accountType: target.accountType, link },
+                });
+                continue;
+            }
+
+            const existing = accounts.find((account) => account.id === target.accountId);
+            if (!existing) {
+                throw new Error("That account no longer exists.");
+            }
+            if (existing.link || added.some((item) => item.account.id === existing.id)) {
+                throw new Error(`${existing.name} is already linked to a bank account.`);
+            }
+            added.push({ bankAccount, account: { ...existing, name, link } });
+        }
+
+        for (const bankAccount of unlinking) {
+            const account = accounts.find((item) => item.id === bankAccount.accountId);
+            if (account) {
+                account.link = undefined;
+            }
+            bankAccount.accountId = undefined;
         }
 
         for (const { bankAccount, account } of added) {
             bankAccount.accountId = account.id;
-            accounts.push(account);
+            const index = accounts.findIndex((item) => item.id === account.id);
+            if (index === -1) {
+                accounts.push(account);
+            } else {
+                accounts[index] = account;
+            }
         }
         sortByName();
         return added.map(({ account }) => ({ ...account }));

@@ -2,7 +2,7 @@ import { createContext } from "react";
 import type {
     Account,
     AccountDetails,
-    BankAccountChoice,
+    BankAccountChanges,
     BankConnection,
     BankDisconnection,
     BudgetCategory,
@@ -61,7 +61,7 @@ export interface BankService {
     listConnections(): Promise<BankConnection[]>;
     createLinkToken(): Promise<PlaidLinkToken>;
     connectPlaidBank(link: PlaidLinkSuccess): Promise<BankConnection>;
-    addBankAccounts(connectionId: string, choices: BankAccountChoice[]): Promise<Account[]>;
+    updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]>;
     disconnectBank(id: string): Promise<BankDisconnection>;
 }
 

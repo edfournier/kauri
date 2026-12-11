@@ -8,12 +8,12 @@ use self::plaid::PlaidBanks;
 use super::plaid::PlaidCredentialSource;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    Account, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
-    BankDisconnection, BankProvider, PlaidLinkSuccess, PlaidLinkToken,
+    Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankDisconnection,
+    BankProvider, PlaidLinkSuccess, PlaidLinkToken,
 };
 use crate::plaid::PlaidApi;
 use crate::secrets::SecretStore;
-use crate::store::{AccountStore, BankConnectionStore, NewLinkedAccount};
+use crate::store::{AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate};
 
 pub struct BankService {
     plaid: PlaidBanks,
@@ -26,6 +26,14 @@ fn bank_account_name(name: &str) -> String {
         "" => "Bank account".to_string(),
         name => name.to_string(),
     }
+}
+
+fn bank_account<'a>(connection: &'a BankConnection, id: &str) -> AppResult<&'a BankAccount> {
+    connection
+        .accounts
+        .iter()
+        .find(|account| account.id == id)
+        .ok_or_else(|| AppError::new("That account is no longer at this bank."))
 }
 
 fn can_become_account(kind: BankAccountKind) -> bool {
@@ -59,71 +67,113 @@ impl BankService {
         let id = Uuid::new_v4().to_string();
         let new_bank = self.plaid.link_bank(&id, link).await?;
 
-        if let Err(error) = self
-            .connections
-            .insert_bank_connection(&new_bank.connection)
-            .await
-        {
+        if let Err(error) = self.connections.insert_bank_connection(&new_bank.connection).await {
             self.plaid.forget(new_bank).await;
             return Err(error);
         }
         Ok(new_bank.connection)
     }
 
-    pub async fn add_accounts(
-        &self,
-        connection_id: &str,
-        choices: &[BankAccountChoice],
-    ) -> AppResult<Vec<Account>> {
+    pub async fn update_accounts(&self, connection_id: &str, changes: &BankAccountChanges) -> AppResult<Vec<Account>> {
         let Some(connection) = self.connections.find_bank_connection(connection_id).await? else {
             return Err(AppError::new("That bank is no longer connected."));
         };
 
-        let mut links: Vec<NewLinkedAccount> = Vec::new();
-        for choice in choices {
-            let Some(bank_account) = connection
-                .accounts
-                .iter()
-                .find(|account| account.id == choice.bank_account_id)
-            else {
-                return Err(AppError::new("That account is no longer at this bank."));
-            };
-            if !can_become_account(bank_account.kind) {
-                return Err(AppError::new(
-                    "Kauri doesn't track loan or investment accounts.",
-                ));
+        let mut update = BankLinkUpdate::default();
+
+        for bank_account_id in &changes.unlink {
+            let bank_account = bank_account(&connection, bank_account_id)?;
+            if bank_account.account_id.is_none() {
+                return Err(AppError::new(format!("{} isn't added.", bank_account.name)));
             }
-            let already_added = bank_account.account_id.is_some()
-                || links
-                    .iter()
-                    .any(|link| link.bank_account_id == bank_account.id);
-            if already_added {
+            if update
+                .links
+                .iter()
+                .any(|links| links.bank_account_id == bank_account.id)
+            {
                 return Err(AppError::new(format!(
-                    "{} is already added.",
+                    "{} is already being removed.",
+                    bank_account.name
+                )));
+            }
+            if changes
+                .add
+                .iter()
+                .any(|choice| choice.bank_account_id == bank_account.id)
+            {
+                return Err(AppError::new(format!(
+                    "{} can't be removed and added in the same change.",
                     bank_account.name
                 )));
             }
 
-            let account = match &choice.target {
-                BankAccountTarget::New(details) => Account {
-                    id: Uuid::new_v4().to_string(),
-                    name: bank_account_name(&bank_account.name),
-                    account_type: details.account_type,
-                    link: None,
-                },
-            };
-
-            links.push(NewLinkedAccount {
+            update.links.push(BankAccountLinks {
                 bank_account_id: bank_account.id.clone(),
-                account,
+                expected_account_id: bank_account.account_id.clone(),
+                account_id: None,
             });
         }
 
-        self.connections.link_new_accounts(&links).await?;
+        let mut added_ids: Vec<String> = Vec::new();
+        for choice in &changes.add {
+            let bank_account = bank_account(&connection, &choice.bank_account_id)?;
+            if !can_become_account(bank_account.kind) {
+                return Err(AppError::new("Kauri doesn't track loan or investment accounts."));
+            }
+            let already_added = bank_account.account_id.is_some()
+                || update
+                    .links
+                    .iter()
+                    .any(|links| links.bank_account_id == bank_account.id);
+            if already_added {
+                return Err(AppError::new(format!("{} is already added.", bank_account.name)));
+            }
 
-        let mut added = Vec::with_capacity(links.len());
-        for link in &links {
-            if let Some(account) = self.accounts.find_account(&link.account.id).await? {
+            let name = bank_account_name(&bank_account.name);
+            let account_id = match &choice.target {
+                BankAccountTarget::New(details) => {
+                    let account = Account {
+                        id: Uuid::new_v4().to_string(),
+                        name,
+                        account_type: details.account_type,
+                        link: None,
+                    };
+                    let id = account.id.clone();
+                    update.new_accounts.push(account);
+                    id
+                }
+                BankAccountTarget::Existing(details) => {
+                    let Some(existing) = self.accounts.find_account(&details.account_id).await? else {
+                        return Err(AppError::new("That account no longer exists."));
+                    };
+                    if existing.link.is_some() || added_ids.contains(&existing.id) {
+                        return Err(AppError::new(format!(
+                            "{} is already linked to a bank account.",
+                            existing.name
+                        )));
+                    }
+                    let id = existing.id.clone();
+                    update.renamed_accounts.push(AccountRename {
+                        id: existing.id.clone(),
+                        name,
+                    });
+                    id
+                }
+            };
+
+            added_ids.push(account_id.clone());
+            update.links.push(BankAccountLinks {
+                bank_account_id: bank_account.id.clone(),
+                expected_account_id: None,
+                account_id: Some(account_id),
+            });
+        }
+
+        self.connections.update_bank_links(&update).await?;
+
+        let mut added = Vec::with_capacity(added_ids.len());
+        for id in &added_ids {
+            if let Some(account) = self.accounts.find_account(id).await? {
                 added.push(account);
             }
         }
@@ -136,18 +186,12 @@ impl BankService {
         };
 
         let removed_from_provider = match connection.provider {
-            BankProvider::Plaid { environment } => {
-                self.plaid.disconnect(&connection.id, environment).await?
-            }
+            BankProvider::Plaid { environment } => self.plaid.disconnect(&connection.id, environment).await?,
         };
 
-        self.connections
-            .delete_bank_connection(&connection.id)
-            .await?;
+        self.connections.delete_bank_connection(&connection.id).await?;
 
-        Ok(BankDisconnection {
-            removed_from_provider,
-        })
+        Ok(BankDisconnection { removed_from_provider })
     }
 }
 
@@ -157,15 +201,15 @@ mod tests {
 
     use super::*;
     use crate::models::{
-        AccountType, BankAccount, BankConnectionStatus, NewAccountFromBank, PlaidCredentialsInput,
-        PlaidEnvironment,
+        AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
+        NewAccountFromBank, PlaidCredentialsInput, PlaidEnvironment, TransactionSource, TransactionStatus,
     };
     use crate::plaid::PlaidProduct;
     use crate::secrets::KeyringSecretStore;
     use crate::secrets::SecretKey;
     use crate::service::plaid::fake::{keyring, managed_source, FakePlaidApi};
     use crate::service::PlaidService;
-    use crate::store::{AccountStore, SqliteStore};
+    use crate::store::{AccountStore, SqliteStore, TransactionStore};
 
     struct Banks {
         service: BankService,
@@ -240,10 +284,7 @@ mod tests {
         let unconfigured_server = managed(&[], None).await;
 
         let byok_error = service.create_plaid_link_token("local").await.unwrap_err();
-        let managed_error = unconfigured_server
-            .create_plaid_link_token("user-1")
-            .await
-            .unwrap_err();
+        let managed_error = unconfigured_server.create_plaid_link_token("user-1").await.unwrap_err();
 
         assert!(byok_error.message.contains("Add your Plaid keys"));
         assert!(managed_error.message.contains("aren't available"));
@@ -271,10 +312,7 @@ mod tests {
     #[tokio::test]
     async fn managed_mode_creates_link_tokens_with_server_keys() {
         let service = managed(
-            &[
-                ("KAURI_PLAID_CLIENT_ID", "client"),
-                ("KAURI_PLAID_SECRET", "secret"),
-            ],
+            &[("KAURI_PLAID_CLIENT_ID", "client"), ("KAURI_PLAID_SECRET", "secret")],
             Some(PlaidEnvironment::Production),
         )
         .await;
@@ -288,10 +326,7 @@ mod tests {
     async fn connecting_a_bank_saves_it_with_its_accounts() {
         let Banks { service, store, .. } = configured().await;
 
-        let connection = service
-            .connect_plaid_bank(&link(" public-sandbox-1 "))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link(" public-sandbox-1 ")).await.unwrap();
 
         assert_eq!(connection.external_id, "item-1");
         assert_eq!(
@@ -302,10 +337,7 @@ mod tests {
         );
         assert_eq!(connection.status, BankConnectionStatus::Connected);
         assert_eq!(connection.institution_id.as_deref(), Some("ins_109508"));
-        assert_eq!(
-            connection.institution_name.as_deref(),
-            Some("First Platypus Bank")
-        );
+        assert_eq!(connection.institution_name.as_deref(), Some("First Platypus Bank"));
 
         let kinds: Vec<_> = connection
             .accounts
@@ -321,9 +353,10 @@ mod tests {
                 ("mortgage", BankAccountKind::Loan)
             ]
         );
-        assert!(connection.accounts.iter().all(|account| {
-            account.connection_id == connection.id && account.account_id.is_none()
-        }));
+        assert!(connection
+            .accounts
+            .iter()
+            .all(|account| { account.connection_id == connection.id && account.account_id.is_none() }));
         assert!(store.list_accounts().await.unwrap().is_empty());
 
         let stored = store.find_bank_connection(&connection.id).await.unwrap();
@@ -337,6 +370,45 @@ mod tests {
                 account_type: AccountType::Checking,
             }),
         }
+    }
+
+    impl BankService {
+        async fn add_accounts(&self, connection_id: &str, choices: &[BankAccountChoice]) -> AppResult<Vec<Account>> {
+            let changes = BankAccountChanges {
+                add: choices.to_vec(),
+                unlink: Vec::new(),
+            };
+            self.update_accounts(connection_id, &changes).await
+        }
+
+        async fn unlink_accounts(&self, connection_id: &str, bank_account_ids: &[&str]) -> AppResult<Vec<Account>> {
+            let changes = BankAccountChanges {
+                add: Vec::new(),
+                unlink: bank_account_ids.iter().map(|id| id.to_string()).collect(),
+            };
+            self.update_accounts(connection_id, &changes).await
+        }
+    }
+
+    fn existing_account(bank_account: &BankAccount, account_id: &str) -> BankAccountChoice {
+        BankAccountChoice {
+            bank_account_id: bank_account.id.clone(),
+            target: BankAccountTarget::Existing(ExistingAccountForBank {
+                account_id: account_id.into(),
+            }),
+        }
+    }
+
+    async fn manual_account(store: &SqliteStore, id: &str) {
+        store
+            .insert_account(&Account {
+                id: id.into(),
+                name: format!("Manual {id}"),
+                account_type: AccountType::Cash,
+                link: None,
+            })
+            .await
+            .unwrap();
     }
 
     async fn connected() -> (Banks, BankConnection) {
@@ -366,11 +438,7 @@ mod tests {
         assert_eq!(link.connection_id, connection.id);
         assert_eq!(store.list_accounts().await.unwrap(), added);
 
-        let stored = store
-            .find_bank_connection(&connection.id)
-            .await
-            .unwrap()
-            .unwrap();
+        let stored = store.find_bank_connection(&connection.id).await.unwrap().unwrap();
         let linked: Vec<_> = stored
             .accounts
             .iter()
@@ -399,10 +467,7 @@ mod tests {
         let checking = &connection.accounts[0];
 
         let twice_in_one_go = service
-            .add_accounts(
-                &connection.id,
-                &[new_account(checking), new_account(checking)],
-            )
+            .add_accounts(&connection.id, &[new_account(checking), new_account(checking)])
             .await
             .unwrap_err();
         service
@@ -416,6 +481,184 @@ mod tests {
 
         assert!(twice_in_one_go.message.contains("already added"));
         assert!(again.message.contains("already added"));
+    }
+
+    #[tokio::test]
+    async fn an_existing_account_takes_the_bank_name_and_keeps_its_type_and_transactions() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        manual_account(&store, "mine").await;
+        let transaction = FinanceTransaction {
+            id: "coffee".into(),
+            date: "2026-11-02".into(),
+            description: "Coffee".into(),
+            merchant: None,
+            amount_cents: -450,
+            status: TransactionStatus::Posted,
+            category_id: None,
+            category_hint: None,
+            account_id: "mine".into(),
+            source: TransactionSource::Manual,
+        };
+        store.insert_transaction(&transaction).await.unwrap();
+
+        let added = service
+            .add_accounts(&connection.id, &[existing_account(&connection.accounts[0], "mine")])
+            .await
+            .unwrap();
+
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].id, "mine");
+        assert_eq!(added[0].name, "Account checking");
+        assert_eq!(added[0].account_type, AccountType::Cash);
+        assert_eq!(added[0].link.as_ref().unwrap().connection_id, connection.id);
+        assert_eq!(store.list_accounts().await.unwrap(), added);
+        let kept = store.find_transaction("coffee").await.unwrap().unwrap();
+        assert_eq!(kept.account_id, "mine");
+    }
+
+    #[tokio::test]
+    async fn only_unlinked_accounts_can_be_linked_and_only_once() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let [checking, card, ..] = &connection.accounts[..] else {
+            panic!("expected bank accounts");
+        };
+        manual_account(&store, "mine").await;
+
+        let twice_in_one_go = service
+            .add_accounts(
+                &connection.id,
+                &[existing_account(checking, "mine"), existing_account(card, "mine")],
+            )
+            .await
+            .unwrap_err();
+        service
+            .add_accounts(&connection.id, &[existing_account(checking, "mine")])
+            .await
+            .unwrap();
+        let already_linked = service
+            .add_accounts(&connection.id, &[existing_account(card, "mine")])
+            .await
+            .unwrap_err();
+        let missing = service
+            .add_accounts(&connection.id, &[existing_account(card, "missing")])
+            .await
+            .unwrap_err();
+
+        assert!(twice_in_one_go.message.contains("already linked"));
+        assert!(already_linked.message.contains("already linked"));
+        assert!(missing.message.contains("no longer exists"));
+        assert_eq!(store.list_accounts().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn new_and_existing_accounts_can_be_added_together() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let [checking, card, ..] = &connection.accounts[..] else {
+            panic!("expected bank accounts");
+        };
+        manual_account(&store, "mine").await;
+
+        let added = service
+            .add_accounts(&connection.id, &[existing_account(checking, "mine"), new_account(card)])
+            .await
+            .unwrap();
+
+        assert_eq!(added.len(), 2);
+        assert_eq!(store.list_accounts().await.unwrap().len(), 2);
+        assert!(added.iter().all(|account| account.link.is_some()));
+    }
+
+    #[tokio::test]
+    async fn unlinking_keeps_the_account_and_its_transactions_as_unlinked() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let checking = &connection.accounts[0];
+        let added = service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap();
+
+        service.unlink_accounts(&connection.id, &[&checking.id]).await.unwrap();
+
+        let kept = store.find_account(&added[0].id).await.unwrap().unwrap();
+        assert_eq!(kept.link, None);
+        assert_eq!(kept.name, added[0].name);
+        let stored = store.find_bank_connection(&connection.id).await.unwrap().unwrap();
+        assert_eq!(stored.accounts[0].account_id, None);
+
+        service
+            .add_accounts(&connection.id, &[existing_account(checking, &kept.id)])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unlinked_account_can_move_to_another_bank_account() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let [checking, card, ..] = &connection.accounts[..] else {
+            panic!("expected bank accounts");
+        };
+        let added = service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap();
+        let account_id = &added[0].id;
+
+        let moved_while_linked = service
+            .update_accounts(
+                &connection.id,
+                &BankAccountChanges {
+                    add: vec![existing_account(card, account_id)],
+                    unlink: vec![checking.id.clone()],
+                },
+            )
+            .await
+            .unwrap_err();
+        service.unlink_accounts(&connection.id, &[&checking.id]).await.unwrap();
+        let moved = service
+            .add_accounts(&connection.id, &[existing_account(card, account_id)])
+            .await
+            .unwrap();
+        service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap();
+
+        assert!(moved_while_linked.message.contains("already linked"));
+        assert_eq!(moved[0].id, *account_id);
+        assert_eq!(moved[0].name, "Account card");
+        let stored = store.find_bank_connection(&connection.id).await.unwrap().unwrap();
+        assert_eq!(stored.accounts[1].account_id.as_deref(), Some(account_id.as_str()));
+        assert!(stored.accounts[0].account_id.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_bank_account_is_removed_or_added_once_per_change() {
+        let (Banks { service, .. }, connection) = connected().await;
+        let checking = &connection.accounts[0];
+        service
+            .add_accounts(&connection.id, &[new_account(checking)])
+            .await
+            .unwrap();
+
+        let removed_twice = service
+            .unlink_accounts(&connection.id, &[&checking.id, &checking.id])
+            .await
+            .unwrap_err();
+        let removed_and_added = service
+            .update_accounts(
+                &connection.id,
+                &BankAccountChanges {
+                    add: vec![new_account(checking)],
+                    unlink: vec![checking.id.clone()],
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(removed_twice.message.contains("already being removed"));
+        assert!(removed_and_added
+            .message
+            .contains("removed and added in the same change"));
     }
 
     #[tokio::test]
@@ -463,10 +706,7 @@ mod tests {
     async fn disconnecting_keeps_the_accounts_as_unlinked_accounts() {
         let (Banks { service, store, .. }, connection) = connected().await;
         let choices: Vec<_> = connection.accounts[..3].iter().map(new_account).collect();
-        service
-            .add_accounts(&connection.id, &choices)
-            .await
-            .unwrap();
+        service.add_accounts(&connection.id, &choices).await.unwrap();
 
         service.disconnect_bank(&connection.id).await.unwrap();
 
@@ -478,16 +718,10 @@ mod tests {
     #[tokio::test]
     async fn access_token_goes_to_the_secret_store_under_the_connection() {
         let Banks {
-            service,
-            api,
-            secrets,
-            ..
+            service, api, secrets, ..
         } = configured().await;
 
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
 
         let token = secrets
             .get(&SecretKey::plaid_access_token(&connection.id))
@@ -495,10 +729,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(token.expose(), "access-sandbox-1");
-        assert_eq!(
-            *api.exchanged_public_tokens.lock().unwrap(),
-            ["public-sandbox-1"]
-        );
+        assert_eq!(*api.exchanged_public_tokens.lock().unwrap(), ["public-sandbox-1"]);
     }
 
     #[tokio::test]
@@ -511,42 +742,24 @@ mod tests {
             .connect_plaid_bank(&link("public-sandbox-1"))
             .await
             .unwrap_err();
-        let blank_token = configured
-            .service
-            .connect_plaid_bank(&link("  "))
-            .await
-            .unwrap_err();
+        let blank_token = configured.service.connect_plaid_bank(&link("  ")).await.unwrap_err();
 
         assert!(missing_keys.message.contains("Add your Plaid keys"));
         assert!(blank_token.message.contains("Try connecting again"));
-        assert!(configured
-            .api
-            .exchanged_public_tokens
-            .lock()
-            .unwrap()
-            .is_empty());
+        assert!(configured.api.exchanged_public_tokens.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn failed_account_fetch_removes_the_plaid_item_and_saves_nothing() {
         let Banks {
-            service,
-            api,
-            store,
-            ..
+            service, api, store, ..
         } = configured().await;
         api.accounts_fail.store(true, Ordering::SeqCst);
 
-        assert!(service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .is_err());
+        assert!(service.connect_plaid_bank(&link("public-sandbox-1")).await.is_err());
 
         assert!(store.list_bank_connections().await.unwrap().is_empty());
-        assert_eq!(
-            *api.removed_access_tokens.lock().unwrap(),
-            ["access-sandbox-1"]
-        );
+        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
     }
 
     #[tokio::test]
@@ -558,10 +771,7 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let first = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let first = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
 
         let duplicate = service.connect_plaid_bank(&link("public-sandbox-2")).await;
 
@@ -572,10 +782,7 @@ mod tests {
             .unwrap()
             .is_some());
         assert_eq!(store.list_bank_connections().await.unwrap(), [first]);
-        assert_eq!(
-            *api.removed_access_tokens.lock().unwrap(),
-            ["access-sandbox-1"]
-        );
+        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
     }
 
     #[tokio::test]
@@ -583,18 +790,12 @@ mod tests {
         let Banks { service, .. } = configured().await;
         assert!(service.list_connections().await.unwrap().is_empty());
 
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
 
         assert_eq!(service.list_connections().await.unwrap(), [connection]);
     }
 
-    async fn token_for(
-        secrets: &KeyringSecretStore,
-        connection: &BankConnection,
-    ) -> Option<String> {
+    async fn token_for(secrets: &KeyringSecretStore, connection: &BankConnection) -> Option<String> {
         secrets
             .get(&SecretKey::plaid_access_token(&connection.id))
             .await
@@ -611,18 +812,12 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
         assert!(result.removed_from_provider);
-        assert_eq!(
-            *api.removed_access_tokens.lock().unwrap(),
-            ["access-sandbox-1"]
-        );
+        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
         assert!(token_for(&secrets, &connection).await.is_none());
         assert!(store.list_bank_connections().await.unwrap().is_empty());
     }
@@ -645,10 +840,7 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
         api.remove_unreachable.store(true, Ordering::SeqCst);
 
         assert!(service.disconnect_bank(&connection.id).await.is_err());
@@ -660,15 +852,9 @@ mod tests {
     #[tokio::test]
     async fn bank_already_gone_at_plaid_is_removed_locally() {
         let Banks {
-            service,
-            api,
-            store,
-            ..
+            service, api, store, ..
         } = configured().await;
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
         api.remove_finds_no_item.store(true, Ordering::SeqCst);
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
@@ -686,10 +872,7 @@ mod tests {
             secrets,
             store,
         } = configured().await;
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
         keys.clear_credentials().await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
@@ -709,10 +892,7 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
         keys.save_credentials(&PlaidCredentialsInput {
             client_id: "client".into(),
             secret: "production-secret".into(),

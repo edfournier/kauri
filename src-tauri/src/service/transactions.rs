@@ -5,8 +5,7 @@ use uuid::Uuid;
 use super::dates::{validated_date, validated_month};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    FinanceTransaction, NewTransaction, SyncResult, TransactionQuery, TransactionSource,
-    MAX_SAFE_CENTS,
+    FinanceTransaction, NewTransaction, SyncResult, TransactionQuery, TransactionSource, MAX_SAFE_CENTS,
 };
 use crate::store::{AccountStore, CategoryStore, TransactionStore};
 
@@ -29,18 +28,12 @@ impl TransactionService {
         }
     }
 
-    pub async fn list_transactions(
-        &self,
-        query: &TransactionQuery,
-    ) -> AppResult<Vec<FinanceTransaction>> {
+    pub async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>> {
         validated_month(&query.month)?;
         self.transactions.list_transactions(query).await
     }
 
-    pub async fn list_transactions_for_year(
-        &self,
-        year: i32,
-    ) -> AppResult<Vec<FinanceTransaction>> {
+    pub async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>> {
         self.transactions.list_transactions_for_year(year).await
     }
 
@@ -52,12 +45,7 @@ impl TransactionService {
             return Err(AppError::new("Enter a description."));
         }
 
-        if self
-            .accounts
-            .find_account(&input.account_id)
-            .await?
-            .is_none()
-        {
+        if self.accounts.find_account(&input.account_id).await?.is_none() {
             return Err(AppError::new("Choose an account."));
         }
 
@@ -162,14 +150,8 @@ mod tests {
     async fn creates_manual_transactions_with_generated_ids() {
         let (_, service) = setup().await;
 
-        let first = service
-            .create_transaction(new_transaction(None, 1_250))
-            .await
-            .unwrap();
-        let second = service
-            .create_transaction(new_transaction(None, 1_250))
-            .await
-            .unwrap();
+        let first = service.create_transaction(new_transaction(None, 1_250)).await.unwrap();
+        let second = service.create_transaction(new_transaction(None, 1_250)).await.unwrap();
 
         assert_eq!(first.source, TransactionSource::Manual);
         assert_ne!(first.id, second.id);
@@ -183,10 +165,7 @@ mod tests {
             .create_transaction(new_transaction(Some("missing"), -100))
             .await
             .is_err());
-        assert!(service
-            .create_transaction(new_transaction(None, 0))
-            .await
-            .is_err());
+        assert!(service.create_transaction(new_transaction(None, 0)).await.is_err());
         assert!(service
             .create_transaction(new_transaction(None, i64::MIN))
             .await
@@ -224,10 +203,7 @@ mod tests {
     async fn recategorizes_only_known_transactions_and_categories() {
         let (store, service) = setup().await;
         add_category(&store, "gas", CategoryKind::Expense).await;
-        let created = service
-            .create_transaction(new_transaction(None, 100))
-            .await
-            .unwrap();
+        let created = service.create_transaction(new_transaction(None, 100)).await.unwrap();
 
         let updated = service
             .update_transaction_category(&created.id, Some("gas"))
@@ -235,20 +211,14 @@ mod tests {
             .unwrap();
         assert_eq!(updated.category_id.as_deref(), Some("gas"));
 
-        let cleared = service
-            .update_transaction_category(&created.id, None)
-            .await
-            .unwrap();
+        let cleared = service.update_transaction_category(&created.id, None).await.unwrap();
         assert_eq!(cleared.category_id, None);
 
         assert!(service
             .update_transaction_category(&created.id, Some("missing"))
             .await
             .is_err());
-        assert!(service
-            .update_transaction_category("missing", None)
-            .await
-            .is_err());
+        assert!(service.update_transaction_category("missing", None).await.is_err());
     }
 
     #[tokio::test]

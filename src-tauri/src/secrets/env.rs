@@ -82,11 +82,7 @@ mod tests {
     async fn missing_or_blank_variables_read_as_none() {
         let store = store(&[("KAURI_PLAID_SECRET", "  ")]);
 
-        assert!(store
-            .get(&SecretKey::PlaidClientId)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(store.get(&SecretKey::PlaidClientId).await.unwrap().is_none());
         assert!(store.get(&SecretKey::PlaidSecret).await.unwrap().is_none());
     }
 
@@ -94,10 +90,7 @@ mod tests {
     async fn writes_are_rejected() {
         let store = store(&[("KAURI_PLAID_SECRET", "sandbox-secret")]);
 
-        assert!(store
-            .set(&SecretKey::PlaidSecret, &Secret::new("other"))
-            .await
-            .is_err());
+        assert!(store.set(&SecretKey::PlaidSecret, &Secret::new("other")).await.is_err());
         assert!(store.delete(&SecretKey::PlaidSecret).await.is_err());
 
         let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();

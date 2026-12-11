@@ -9,9 +9,7 @@ fn digits(text: &str) -> Option<u32> {
 
 fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
-        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
-            29
-        }
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -35,9 +33,7 @@ fn is_date(date: &str) -> Option<()> {
 
     let (year, month) = parse_month(date.get(..7)?)?;
     let day = digits(date.get(8..)?)?;
-    (1..=days_in_month(year, month))
-        .contains(&day)
-        .then_some(())
+    (1..=days_in_month(year, month)).contains(&day).then_some(())
 }
 
 pub(super) fn validated_month(month: &str) -> AppResult<&str> {

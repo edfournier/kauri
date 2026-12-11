@@ -29,9 +29,7 @@ impl SecretKey {
         match self {
             Self::PlaidClientId => Cow::Borrowed("plaid-client-id"),
             Self::PlaidSecret => Cow::Borrowed("plaid-secret"),
-            Self::PlaidAccessToken { connection_id } => {
-                Cow::Owned(format!("plaid-access-token:{connection_id}"))
-            }
+            Self::PlaidAccessToken { connection_id } => Cow::Owned(format!("plaid-access-token:{connection_id}")),
         }
     }
 }

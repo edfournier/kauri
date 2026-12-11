@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountKeys } from "./use-accounts";
 import { useServices } from "./use-services";
-import type { BankAccountChoice, PlaidLinkSuccess } from "../gen/bindings";
+import type { BankAccountChanges, PlaidLinkSuccess } from "../gen/bindings";
 
 export const bankKeys = {
     all: ["banks"] as const,
@@ -36,9 +36,9 @@ export function useBankMutations() {
         onSuccess: refreshBanks,
     });
 
-    const addAccounts = useMutation({
-        mutationFn: ({ connectionId, choices }: { connectionId: string; choices: BankAccountChoice[] }) =>
-            banks.addBankAccounts(connectionId, choices),
+    const updateAccounts = useMutation({
+        mutationFn: ({ connectionId, changes }: { connectionId: string; changes: BankAccountChanges }) =>
+            banks.updateBankAccounts(connectionId, changes),
         onSuccess: refreshBanks,
     });
 
@@ -47,5 +47,5 @@ export function useBankMutations() {
         onSuccess: refreshBanks,
     });
 
-    return { linkToken, connect, addAccounts, disconnect };
+    return { linkToken, connect, updateAccounts, disconnect };
 }

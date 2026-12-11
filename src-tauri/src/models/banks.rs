@@ -90,6 +90,13 @@ pub struct BankDisconnection {
     pub removed_from_provider: bool,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BankAccountChanges {
+    pub add: Vec<BankAccountChoice>,
+    pub unlink: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BankAccountChoice {
@@ -101,10 +108,17 @@ pub struct BankAccountChoice {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum BankAccountTarget {
     New(NewAccountFromBank),
+    Existing(ExistingAccountForBank),
 }
 
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAccountFromBank {
     pub account_type: AccountType,
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExistingAccountForBank {
+    pub account_id: String,
 }

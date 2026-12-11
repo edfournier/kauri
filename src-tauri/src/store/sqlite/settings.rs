@@ -43,11 +43,7 @@ mod tests {
     async fn missing_setting_reads_as_none() {
         let store = SqliteStore::open_in_memory().await.unwrap();
 
-        assert!(store
-            .get_setting(SettingKey::PlaidEnvironment)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(store.get_setting(SettingKey::PlaidEnvironment).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -62,19 +58,10 @@ mod tests {
             .set_setting(SettingKey::PlaidEnvironment, "production")
             .await
             .unwrap();
-        let value = store
-            .get_setting(SettingKey::PlaidEnvironment)
-            .await
-            .unwrap();
+        let value = store.get_setting(SettingKey::PlaidEnvironment).await.unwrap();
         assert_eq!(value.as_deref(), Some("production"));
 
-        assert!(store
-            .delete_setting(SettingKey::PlaidEnvironment)
-            .await
-            .unwrap());
-        assert!(!store
-            .delete_setting(SettingKey::PlaidEnvironment)
-            .await
-            .unwrap());
+        assert!(store.delete_setting(SettingKey::PlaidEnvironment).await.unwrap());
+        assert!(!store.delete_setting(SettingKey::PlaidEnvironment).await.unwrap());
     }
 }

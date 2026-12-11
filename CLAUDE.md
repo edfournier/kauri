@@ -4,11 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Kauri is a personal finance desktop app (category budgets and expense tracking): a Tauri 2 shell with a React 19 + TypeScript + Tailwind 4 frontend. `todo.md` holds the feature list, roadmap, and open technical follow-ups; check it before planning larger work.
+Kauri is a personal finance desktop app (category budgets and expense tracking): a Tauri shell with a React + TypeScript + Tailwind frontend. `todo.md` holds the feature list, roadmap, and open technical follow-ups. Check it before planning larger work.
 
 ## Engineering principles
 
 - **Build for the long term, not quick fixes.** Choose the abstraction the feature will need as the app grows (web/server mode, more banks, more settings), not the shortest path to working today. When a change shows that the current design doesn't fit, fix the design instead of patching around it, and leave the code looking as if the feature had been planned from the start.
+- **Keep the app web portable.** Kauri is a desktop app today, but every layer should be replaceable so it can also run as a web app. For example, the Tauri commands should be swappable for an axum HTTP API, SQLite for Postgres, and the keyring for a server-side secret store, without touching business rules or the UI. That's why services sit behind store traits, the UI talks only to service interfaces, and only the entry points (`main.tsx`, `lib.rs`), `commands/` and `services/tauri/` know about Tauri.
 - **Don't stretch an abstraction to hold something it isn't.** Put things where they belong (non-secret config is not a secret, deployment config is not a user setting) even when an existing module would make it quicker.
 
 ## Development process
@@ -30,43 +31,121 @@ Every change follows these steps, in order. Each "ask" is a stop: wait for the u
 
 Push review fixes as new commits on the same branch. Never approve a pull request or bypass protection. During solo development, protection requires 0 approvals, because GitHub does not let authors approve their own pull requests. The user's go-ahead in chat is the approval.
 
-## Repository layout
-
-`mise.toml`, `CLAUDE.md` and `todo.md` live at the repo root. Everything else is in `client/`: `package.json`, `node_modules`, the Vite/ESLint/Prettier/tsconfig config, the React app in `client/src/`, and the Tauri shell and Rust code in `client/src-tauri/`. File paths in this document are relative to `client/` unless they start with the repo root files above. There is no separate `backend/` folder yet; shared Rust code moves there when a server (axum + Postgres) is added.
-
 ## Commands
 
-Toolchains (Node, Rust) are pinned in `mise.toml`. `mise run <task>` works from anywhere in the repo. The raw `npm`/`cargo` commands below are run from `client/`.
+Toolchains (Node, Rust) are pinned in `mise.toml`. `mise run <task>` works from anywhere in the repo. The raw `npm`/`cargo` commands below are run from the repo root.
 
-- `npm run tauri dev` (or `mise run start`) — run the desktop app; Vite serves on fixed port 1420
-- `npm run dev` — frontend only in a browser
-- `npm run build` — `tsc --noEmit` then `vite build` (this is the typecheck)
-- `npm run lint` / `npm run format:check` (`mise run check` runs both) / `npm run format`
-- `mise run bindings` — regenerate `src/gen/bindings.ts` from Rust (also happens on every debug app start)
-- `mise run test` (or `cargo test --manifest-path src-tauri/Cargo.toml`) — Rust service and store tests (in-memory SQLite)
-- `npm run tauri build` (or `mise run build`) — production desktop bundle
+- `npm run tauri dev` (or `mise run start`): run the desktop app (Vite serves on fixed port 1420)
+- `npm run dev`: frontend only in a browser
+- `npm run build`: `tsc --noEmit` then `vite build` (this is the typecheck)
+- `npm run lint` / `npm run format:check` (`mise run check` runs both) / `npm run format` (`mise run format` also runs `cargo fmt`)
+- `mise run bindings`: regenerate `src/gen/bindings.ts` from Rust (also happens on every debug app start)
+- `mise run test` (or `cargo test --manifest-path src-tauri/Cargo.toml`): Rust service and store tests (in-memory SQLite)
+- `mise run wipe-db`: delete the local database (see the database notes under Backend)
+- `npm run tauri build` (or `mise run build`): production desktop bundle
 
-There is no frontend test framework yet.
+There are no frontend tests.
 
 ## Architecture
 
-- **Vite root is `src/`** (`vite.config.ts`), and the build outputs to `client/dist/`; `src/index.html` is the entry.
-- **Service boundary:** the UI never touches data sources directly. `src/contexts/ServiceContext.ts` defines the `AccountService`, `TransactionService`, `BudgetService`, `PlaidService` and `BankService` interfaces, and `ServiceProvider` injects an implementation. Pages get them through `useServices()`. `main.tsx` picks `src/services/tauri/*` (calls Rust commands) when running inside Tauri and the in-memory `src/services/stub/*` (demo data, resets on reload) in a plain browser. New data operations must be added to the interface and both implementations.
-- **Rust owns the data, layered for portability.** All in the single `src-tauri` crate. `models/` holds the serde + `specta::Type` types; `error.rs` holds `AppError`. `store/mod.rs` defines one storage trait per domain (`AccountStore`, `CategoryStore`, `PlanStore`, `TransactionStore`, `SettingsStore`, `BankConnectionStore`; plain storage, no rules) and `store/sqlite/` is the sqlx impl: `SqliteStore` in `mod.rs` owns the pool and migrations, and `accounts.rs`/`categories.rs`/`plans.rs`/`transactions.rs` each hold that domain's trait impl, SQL, row mappers and tests (migrations in `src-tauri/migrations/`, run by `sqlx::migrate!`; `kauri.db` lives in the app data dir). `service/` holds all business rules, validation and ID generation as small services that take `Arc<dyn …Store>` for only the domains they need (traits use `async-trait` so they are object-safe): `AccountService` (accounts), `BudgetService` (categories, plans), `TransactionService`, `PlaidService` (Plaid keys and settings) and `BankService` (link tokens and bank connections), mirroring the TS service interfaces. `PlaidService` and `BankService` share one `Arc<PlaidCredentialSource>`, which resolves the current Plaid credentials. `commands/` are thin `#[tauri::command] #[specta::specta]` wrappers over those services, registered in `lib.rs`. A future server mode adds a Postgres `Store` under `store/` and an axum entry point over the same services. Keep rules in `service/`, never in a store implementation. Stores report typed `StoreError`s (`NotFound`, `Conflict`, `Internal`) that services translate into user-facing `AppError`s, so uniqueness and foreign-key rules are enforced by the database and not by check-then-insert in services. The JS safe-integer cap on money is enforced at the Tauri edge (`commands/`), not in services. Money is integer cents (`i64`, exported to TS as `number`). Categories are user-defined and never seeded. Each is an expense or income category (names are unique per kind), and both kinds are planned per month the same way. Every transaction belongs to a user-created account (deleting an account deletes its transactions). Transactions have no type: the amount is signed (money in positive, money out negative, never zero) and any transaction can take any category. The budget counts a transaction by its category's kind (income categories add the amount to income; expense categories add `-amount` to spending, so a refund is a positive amount that nets out its category), and an uncategorized one by its sign. Keep `src-tauri/src` top level to `lib.rs`, `main.rs`, `error.rs`, `bin/` and module folders (`commands/`, `models/`, `plaid/`, `secrets/`, `service/`, `store/`).
-- **Migrations:** until the first release, schema changes are edited into `migrations/001_initial.sql` instead of adding new migration files, and the local database is deleted with `mise run wipe-db` so it is recreated (it removes `kauri.db` and its `-wal`/`-shm` files from the app data dir; check the app isn't running first).
-- **Secrets, settings and deployment modes.** Secret values only go in `secrets/` (`SecretStore` with typed `SecretKey`s): `KeyringSecretStore` (OS credential store, desktop) and `EnvSecretStore` (read-only env vars, server). Non-secret user preferences go in `SettingsStore` (SQLite `settings` table, typed `SettingKey`s, string values parsed by the owning service). Deployment config (anything a server operator sets) is neither: it's passed into services at startup. The desktop app is BYOK and a future web server is managed, and this is explicit in types, never inferred: `PlaidService` takes a `PlaidCredentialSource` enum, `Byok { secrets, settings }` (desktop, user-editable) or `Managed { secrets, environment }` (server, read-only; the server entry point reads `KAURI_PLAID_ENVIRONMENT` into it). The service reports the mode to the UI as `PlaidSettings.mode`, and the UI branches on that, never on `isTauri()`. Secrets never cross IPC back to the UI (the client ID only as a last-4 hint).
-- **Plaid API client:** `plaid/` is an external integration, not a store. It holds the `PlaidApi` trait (one method per Plaid call, each taking `&PlaidCredentials` because BYOK keys can change at runtime), its request/response types in `types.rs`, and `HttpPlaidClient` (reqwest with rustls, credentials sent as `PLAID-CLIENT-ID`/`PLAID-SECRET` headers, `Plaid-Version` pinned) in `http.rs`. It has no business rules. Services own product choices (link products, country codes, history days) and translate `PlaidError` into user-facing `AppError`s. Plaid's dollar amounts are converted to integer cents when deserializing, keeping Plaid's sign convention (positive = money out). Access tokens are `Secret`s. HTTP tests run against a `wiremock` server; service tests use a fake `PlaidApi`. The end-user ID Plaid needs (`client_user_id`) comes from the edge: Tauri commands pass a fixed local ID, and a server will pass the signed-in user.
-- **Bank connections:** linking services are providers, and only the code that talks to one knows about it. `bank_connections` holds one row per linked bank login, with its `provider` (`BankProvider`, only Plaid today, which carries its environment in `plaid_environment`), the provider's `external_id` (the Plaid Item ID), its status and sync cursor. `bank_accounts` holds its accounts as the provider reports them, under their `external_id`, with a neutral `BankAccountKind` (checking, savings, credit card, loan, investment, other) that the provider's adapter derives, and cascades on delete. Kauri doesn't track account balances, only transactions, so balances aren't stored or shown. `service/banks/mod.rs` is the provider-neutral `BankService` (listing, choosing accounts, disconnecting, which dispatches on `BankProvider`); `service/banks/plaid.rs` (`PlaidBanks`) is the only bank code that calls `PlaidApi`, maps Plaid's types to `BankAccountKind`, and owns the access tokens. A second provider gets its own adapter beside it, and a provider trait comes when there are two to shape it. `connect_plaid_bank` saves the connection with every account and no Kauri accounts; `add_bank_accounts` then applies the user's choices (`BankAccountChoice`, whose `BankAccountTarget` is a new account today) by creating Kauri accounts and setting `bank_accounts.account_id`, all in one database transaction. Loan and investment accounts can't become Kauri accounts. Disconnecting a bank keeps its Kauri accounts and their transactions as unlinked accounts, and deleting a Kauri account only clears `account_id` (`ON DELETE SET NULL`). Access tokens never go in the database: they're `Secret`s under `SecretKey::PlaidAccessToken { connection_id }`, in a token `SecretStore` that `BankService` takes separately from its `PlaidCredentialSource` (the keyring on desktop; a server needs a writable store, since env vars can't hold per-user tokens). Connecting exchanges Link's public token, fetches accounts, stores the token, then inserts the connection; if any step after the exchange fails it deletes the token and removes the Plaid Item. `disconnect_bank` removes the bank at its provider, then the token and the row. If the provider is unreachable it fails so the user can retry; if the Item is already gone, or there are no keys for the connection's environment, it removes the bank locally and reports `removedFromProvider`. Settings holds only the Plaid keys. The Accounts page groups linked accounts by bank, with each bank's actions in its group. Add account offers Manual or, once Plaid keys are set, Plaid: `features/accounts/use-connect-bank.ts` opens Plaid Link with `react-plaid-link`, then `BankAccountPicker` lists the bank's accounts (name, account number, type suggested from `BankAccountKind` in `domain/accounts.ts`) to add or skip; loan and investment accounts are left out of the list without any note saying so. A connected account is named exactly as the provider names it and can't be renamed (only its type can change), and the account number (the provider's mask) is shown in its own column, never in the name. Because provider names repeat, account names aren't unique in the database: `AccountService` only stops a manual create or rename from taking a name any account already has. The browser stub can't create link tokens, so connecting needs the desktop app. All SQL passed to sqlx must be `&'static str` (sqlx 0.9 rejects runtime-built SQL), so shared column lists use `macro_rules!` with `concat!`.
-- **Rust tests are unit tests colocated at the bottom of the file they cover** (`#[cfg(test)] mod tests`, `#[tokio::test]`). Store tests call the store traits on `SqliteStore::open_in_memory()`; service tests run the service over an in-memory `SqliteStore`.
-- **Generated types:** `src/gen/bindings.ts` is generated by Tauri Specta and committed; never edit it. `bindings.ts` also holds the Tauri `commands`, so only `src/services/tauri/*` may import values from it (everything else uses `import type`). Wire types (`FinanceTransaction`, `BudgetCategory`, `MonthlyPlan`, ...) come from there, not from hand-written TS. Hand-written TS types are only for UI state or client-computed data (`TransactionFilters`, `BudgetSummary`). Optional Rust fields serialize as absent, so TS sees `field?: T | null`.
-- **Server state** is TanStack Query via `src/hooks/use-*.ts`, which wrap the services and export query-key factories (e.g. `transactionKeys`). Mutations invalidate by key prefix. The transaction `updateCategory` mutation in `use-transactions.ts` also does an optimistic update with rollback; category mutations also invalidate the transaction and budget caches because deleting a category clears it from transactions.
-- **Client state:** Zustand only for transaction page filters (`features/transactions/transaction-store.ts`).
-- **Domain logic** (types, money in integer cents, budget calculations) lives in `src/domain/`, separate from components.
-- **UI:** feature folders under `src/features/{accounts,budget,transactions,settings}` and shared primitives in `src/components/ui`. Routing is TanStack Router with code-based routes in `src/router.tsx`; `App.tsx` is the root layout (sidebar + `<Outlet />`). `main.tsx` uses hash history under Tauri and browser history on the web. For confirmations, prefer a `ConfirmDialog` (`components/ui`) over swapping buttons in place. Editors that already open in a `Modal`, like Manage categories, generally work best with a single Save button and no extra confirmations.
+### Folder layout
+
+- `src/`: the React app and Vite root (`index.html` is the entry, and the build goes to `dist/`)
+- `src/features/`: one folder per page (`accounts`, `budget`, `transactions`, `settings`) with its components
+- `src/components/ui/`: shared primitives (`Modal`, `ConfirmDialog`, `Toast`, `FilterDropdown`, ...)
+- `src/contexts/`: the service interfaces and `ServiceProvider`
+- `src/services/tauri/`: services that call Rust commands
+- `src/services/stub/`: in-memory demo services for the browser
+- `src/hooks/`: TanStack Query hooks
+- `src/domain/`: UI-independent logic (money, budget calculations, account helpers)
+- `src/gen/`: TS bindings generated from Rust, never edited
+- `src-tauri/`: the Tauri shell and all Rust code, in one crate
+- `src-tauri/migrations/`: SQLite schema
+- `src-tauri/src/commands/`: Tauri commands
+- `src-tauri/src/models/`: wire and domain types
+- `src-tauri/src/service/`: business rules
+- `src-tauri/src/store/`: storage traits and the SQLite implementation
+- `src-tauri/src/plaid/`: Plaid API client
+- `src-tauri/src/secrets/`: secret stores (keyring, environment)
+- `src-tauri/src/bin/`: the bindings exporter
+
+### Frontend
+
+**Tech:** React, TypeScript, Vite, Tailwind, TanStack Query (server state), TanStack Router (routing), Zustand (client state), lucide-react (icons) and react-plaid-link (Plaid Link). Node is pinned in `mise.toml`.
+
+- **Service boundary:** the UI never touches data sources directly. `src/contexts/ServiceContext.ts` defines the `AccountService`, `TransactionService`, `BudgetService`, `PlaidService` and `BankService` interfaces, and `ServiceProvider` injects an implementation. Pages get them through `useServices()`. `main.tsx` picks `src/services/tauri/*` (calls Rust commands) when running inside Tauri and the in-memory `src/services/stub/*` (demo data, resets on reload) in a plain browser. New data operations must be added to the interface and both implementations. The browser stub can't create link tokens, so connecting a bank needs the desktop app.
+- **Generated types:** `src/gen/bindings.ts` is generated by Tauri Specta and committed. Never edit it. It also holds the Tauri `commands`, so only `src/services/tauri/*` may import values from it (everything else uses `import type`). Wire types (`FinanceTransaction`, `BudgetCategory`, `MonthlyPlan`, ...) come from there, not from hand-written TS. Hand-written TS types are only for UI state or client-computed data (`TransactionFilters`, `BudgetSummary`). Optional Rust fields serialize as absent, so TS sees `field?: T | null`.
+- **Server state** is TanStack Query via `src/hooks/use-*.ts`, which wrap the services and export query-key factories (e.g. `transactionKeys`). Mutations invalidate by key prefix. The transaction `updateCategory` mutation in `use-transactions.ts` also does an optimistic update with rollback. Category mutations also invalidate the transaction and budget caches because deleting a category clears it from transactions.
+- **Client state:** the transaction page filters are kept in a Zustand store (`features/transactions/transaction-store.ts`).
+- **Domain logic** (money in integer cents, budget calculations, account helpers) lives in `src/domain/`, separate from components.
+- **Routing:** TanStack Router with code-based routes in `src/router.tsx`, and `App.tsx` is the root layout (sidebar + `<Outlet />`). `main.tsx` uses hash history under Tauri and browser history on the web.
+- **UI conventions:** for confirmations, prefer a `ConfirmDialog` over swapping buttons in place, and show success notices in a `Toast`. Avoid popups on popups: editors that already open in a `Modal`, like Manage categories, use a single Save button and no extra confirmations. Use the reusable components in `components/ui` wherever possible, and add to them rather than building one-off versions.
+- **Accounts page:** linked accounts are grouped by bank (`BankGroup`), with each bank's actions in its group (Manage, Disconnect). Linked accounts can be edited but not deleted there. Manual and unlinked accounts are listed under Manual, where they can be deleted. Add account offers Manual or, once Plaid keys are set, Plaid: `features/accounts/use-connect-bank.ts` opens Plaid Link, then `BankAccountPicker` lists the bank's accounts (name, account number, type suggested from `BankAccountKind` in `domain/accounts.ts`) to add as a new account, link to an existing unlinked account, or skip. The type isn't chosen there: a new account takes the suggested type, a linked existing account keeps its own, and Edit changes it later. Manage opens the same picker later, showing each account as it is: unticking a linked one unlinks it on Save, and ticking an unlinked one adds it as a new account or links it to any unlinked account. Loan and investment accounts are left out of the list without any note saying so. A connected account is named exactly as the provider names it and can't be renamed (only its type can change), and the account number (the provider's mask) is shown in its own column, never in the name. Settings holds only the Plaid keys.
+
+### Backend
+
+**Tech:** Tauri and Rust (pinned in `mise.toml`), tokio, sqlx with SQLite, serde, Specta and tauri-specta (TS bindings), async-trait, reqwest with rustls (Plaid), keyring-core with each OS's native credential store, uuid and chrono. Tests use tokio and wiremock.
+
+Rust owns the data, in layers:
+
+- Keep `src-tauri/src` top level to `lib.rs`, `main.rs`, `error.rs`, `bin/` and the module folders.
+- `models/` holds the serde + `specta::Type` types, and `error.rs` holds `AppError`.
+- `store/mod.rs` defines one storage trait per domain (`AccountStore`, `CategoryStore`, `PlanStore`, `TransactionStore`, `SettingsStore`, `BankConnectionStore`), with plain storage and no rules. `store/sqlite/` is the sqlx impl: `SqliteStore` in `mod.rs` owns the pool and migrations, and `accounts.rs`, `bank_connections.rs`, `categories.rs`, `plans.rs`, `settings.rs` and `transactions.rs` each hold that domain's trait impl, SQL, row mappers and tests.
+- `service/` holds all business rules, validation and ID generation as small services that take `Arc<dyn …Store>` for only the domains they need (traits use `async-trait` so they are object-safe): `AccountService` (accounts), `BudgetService` (categories, plans), `TransactionService`, `PlaidService` (Plaid keys and settings) and `BankService` (link tokens and bank connections), mirroring the TS service interfaces. Keep rules in `service/`, never in a store implementation.
+- `commands/` are thin `#[tauri::command] #[specta::specta]` wrappers over those services, registered in `lib.rs`. The JS safe-integer cap on money is enforced here, at the Tauri edge, not in services.
+- **Errors:** stores and services both return `AppError` (`AppError::new` for user-facing messages, `AppError::internal` for unexpected failures). Services check existence and uniqueness rules before writing so they can give a clear message, and the database's constraints back those checks up.
+
+The data model:
+
+- Money is integer cents (`i64`, exported to TS as `number`).
+- Categories are user-defined and never seeded. Each is an expense or income category (names are unique per kind), and both kinds are planned per month the same way.
+- Every transaction belongs to a user-created account (deleting an account deletes its transactions). Transactions have no type: the amount is signed (money in positive, money out negative, never zero) and any transaction can take any category.
+- The budget counts a transaction by its category's kind (income categories add the amount to income, and expense categories add `-amount` to spending, so a refund is a positive amount that nets out its category), and an uncategorized one by its sign.
+- Kauri doesn't track account balances, only transactions, so balances aren't stored or shown.
+- Because provider names repeat, account names aren't unique in the database: `AccountService` only stops a manual create or rename from taking a name any account already has.
+
+The database is SQLite, accessed through sqlx:
+
+- Migrations live in `src-tauri/migrations/` and run with `sqlx::migrate!`, and `kauri.db` lives in the app data dir.
+- Tables (IDs are UUID text, money is integer cents, months are `YYYY-MM`):
+    - `categories`: user-defined budget categories, each `expense` or `income`. Names are unique per kind, case-insensitively.
+    - `category_plans`: the planned amount per category per month (`month`, `category_id`), deleted with its category.
+    - `accounts`: Kauri accounts (name and type: checking, savings, credit card, cash, other) that every transaction belongs to, manual or fed by a bank account.
+    - `transactions`: signed amounts (never zero) with date, description, optional merchant, `posted`/`pending` status, optional category (cleared when the category is deleted), optional `category_hint`, `source` (`manual`, `plaid`, `demo`) and account (deleted with its account).
+    - `settings`: non-secret user preferences as key/value text, keyed by `SettingKey` (today only the Plaid environment).
+    - `bank_connections`: one row per linked bank login (see bank connections below).
+    - `bank_accounts`: the accounts each connection reports, and which Kauri account each one feeds (see bank connections below).
+- Until the first release, schema changes are edited into `migrations/001_initial.sql` instead of adding new migration files, and the local database is deleted with `mise run wipe-db` so it is recreated (it removes `kauri.db` and its `-wal`/`-shm` files from the app data dir, so check the app isn't running first).
+- All SQL passed to sqlx must be `&'static str` (sqlx rejects runtime-built SQL), so shared column lists use `macro_rules!` with `concat!`.
+
+Secrets, user settings and deployment config are kept apart:
+
+- Secret values only go in `secrets/` (`SecretStore` with typed `SecretKey`s): `KeyringSecretStore` (OS credential store, desktop) and `EnvSecretStore` (read-only environment variables).
+- Non-secret user preferences go in `SettingsStore` (SQLite `settings` table, typed `SettingKey`s, string values parsed by the owning service).
+- Deployment config is neither: it's passed into services at startup.
+- Where Plaid keys come from is explicit in types, never inferred: `PlaidService` takes a `PlaidCredentialSource` enum, `Byok { secrets, settings }` (user-editable keys and environment, used by the desktop app) or `Managed { secrets, environment }` (read-only keys, environment set at startup). `PlaidService` and `BankService` share one `Arc<PlaidCredentialSource>`, which resolves the current Plaid credentials. The service reports the mode to the UI as `PlaidSettings.mode`, and the UI branches on that, never on `isTauri()`.
+- Secrets never cross IPC back to the UI (the client ID only as a last-4 hint).
+
+`plaid/` is an external integration, not a store, and has no business rules. It holds the `PlaidApi` trait (one method per Plaid call, each taking `&PlaidCredentials` because BYOK keys can change at runtime), its request/response types in `types.rs`, and `HttpPlaidClient` (reqwest with rustls, credentials sent as `PLAID-CLIENT-ID`/`PLAID-SECRET` headers, `Plaid-Version` pinned) in `http.rs`. Around it:
+
+- Services own product choices (link products, country codes, history days) and translate `PlaidError` into user-facing `AppError`s.
+- Plaid's dollar amounts are converted to integer cents when deserializing, keeping Plaid's sign convention (positive = money out).
+- Access tokens are `Secret`s.
+- The end-user ID Plaid needs (`client_user_id`) comes from the edge: Tauri commands pass a fixed local ID.
+
+Bank connections treat each linking service as a provider, and only the code that talks to one knows about it:
+
+- **Tables:** `bank_connections` holds one row per linked bank login, with its `provider` (`BankProvider`, only Plaid today, which carries its environment in `plaid_environment`), the provider's `external_id` (the Plaid Item ID), its status and sync cursor. `bank_accounts` holds its accounts as the provider reports them, under their `external_id`, with a neutral `BankAccountKind` (checking, savings, credit card, loan, investment, other) that the provider's adapter derives, and cascades on delete. `bank_accounts.account_id` points at the Kauri account it feeds (unique, `ON DELETE SET NULL`).
+- **Services:** `service/banks/mod.rs` is the provider-neutral `BankService` (listing, choosing accounts, disconnecting, which dispatches on `BankProvider`), and `service/banks/plaid.rs` (`PlaidBanks`) is the only bank code that calls `PlaidApi`, maps Plaid's types to `BankAccountKind`, and owns the access tokens.
+- **Access tokens** never go in the database: they're `Secret`s under `SecretKey::PlaidAccessToken { connection_id }`, in a token `SecretStore` that `BankService` takes separately from its `PlaidCredentialSource` (the keyring on desktop, which must be writable, so not `EnvSecretStore`).
+- **Connecting:** `connect_plaid_bank` exchanges Link's public token, fetches accounts, stores the token, then inserts the connection with every account and no Kauri accounts. If any step after the exchange fails it deletes the token and removes the Plaid Item.
+- **Choosing accounts:** `update_bank_accounts` applies `BankAccountChanges`: accounts to unlink, and choices to add (`BankAccountChoice`, whose `BankAccountTarget` is a new account or an existing unlinked one, e.g. tracked by hand or left from an earlier connection, so its history continues) by clearing or setting `bank_accounts.account_id` and creating or updating Kauri accounts, all in one database transaction. Unlinking keeps the Kauri account and its transactions as an unlinked account. Any unlinked account can be linked to any bank account, for example when a replaced card shows up as a new bank account. A bank account can't be removed and added in the same change. `BankService` makes these decisions and passes the store plain column values in a `BankLinkUpdate`. The store writes each link only if it still holds the value the service read, so overlapping saves fail instead of overwriting each other. Either way the Kauri account takes the provider's name. Loan and investment accounts can't become Kauri accounts. Skipped and unlinked accounts stay in `bank_accounts` with no `account_id` and can be added later.
+- **Disconnecting:** `disconnect_bank` removes the bank at its provider, then the token and the row. If the provider is unreachable it fails so the user can retry. If the Item is already gone, or there are no keys for the connection's environment, it removes the bank locally and reports `removedFromProvider`. Disconnecting keeps the bank's Kauri accounts and their transactions as unlinked accounts, and deleting a Kauri account only clears `account_id`.
+
+Rust tests are unit tests colocated at the bottom of the file they cover (`#[cfg(test)] mod tests`, `#[tokio::test]`). Store tests call the store traits on `SqliteStore::open_in_memory()`, and service tests run the service over an in-memory `SqliteStore`. Plaid HTTP tests run against a `wiremock` server, and service tests use a fake `PlaidApi`.
 
 ## Conventions
 
-- Prettier: 4-space indent, 120 column width.
-- Avoid code comments unless absolutely necessary and substantive.
-- Use blank lines to separate logical groups (imports, validation, building values, and so on) in both Rust and TypeScript, without overdoing it. Don't leave dense walls of code. The exception is Rust trait declarations: list method signatures with no blank lines between them.
-- Run `mise run format` after changing code, and `mise run check` (ESLint plus Prettier) before finishing. For Rust also run `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets` (from `client/`) and `cargo test --manifest-path src-tauri/Cargo.toml`.
+- Avoid code comments unless they're needed to clarify behavior.
+- Use blank lines to separate logical groups (imports, validation, building values, and so on) in both Rust and TypeScript. Don't leave dense walls of code. The exception is Rust trait declarations: list method signatures with no blank lines between them.
+- Run `mise run format` after changing code, and `mise run check` (ESLint plus Prettier) before finishing. For Rust also run `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets` and `cargo test --manifest-path src-tauri/Cargo.toml`.

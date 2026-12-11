@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider,
-    PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken,
+    BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider, PlaidEnvironment,
+    PlaidLinkSuccess, PlaidLinkToken,
 };
 use crate::plaid::{LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentials, PlaidProduct};
 use crate::secrets::{Secret, SecretKey, SecretStore};
@@ -30,10 +30,7 @@ pub(super) struct PlaidBanks {
 }
 
 fn optional_text(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(String::from)
+    value.map(str::trim).filter(|value| !value.is_empty()).map(String::from)
 }
 
 fn account_kind(account: &PlaidAccount) -> BankAccountKind {
@@ -67,17 +64,10 @@ impl PlaidBanks {
         api: Arc<dyn PlaidApi>,
         tokens: Arc<dyn SecretStore>,
     ) -> Self {
-        Self {
-            source,
-            api,
-            tokens,
-        }
+        Self { source, api, tokens }
     }
 
-    pub(super) async fn create_link_token(
-        &self,
-        client_user_id: &str,
-    ) -> AppResult<PlaidLinkToken> {
+    pub(super) async fn create_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
         let credentials = self.source.required_credentials().await?;
 
         let request = LinkTokenRequest {
@@ -101,11 +91,7 @@ impl PlaidBanks {
         })
     }
 
-    pub(super) async fn link_bank(
-        &self,
-        connection_id: &str,
-        link: &PlaidLinkSuccess,
-    ) -> AppResult<NewPlaidBank> {
+    pub(super) async fn link_bank(&self, connection_id: &str, link: &PlaidLinkSuccess) -> AppResult<NewPlaidBank> {
         let credentials = self.source.required_credentials().await?;
 
         let public_token = link.public_token.trim();
@@ -137,11 +123,7 @@ impl PlaidBanks {
         let accounts = match saved {
             Ok(accounts) => accounts,
             Err(error) => {
-                if let Err(cleanup) = self
-                    .api
-                    .remove_item(&credentials, &exchange.access_token)
-                    .await
-                {
+                if let Err(cleanup) = self.api.remove_item(&credentials, &exchange.access_token).await {
                     eprintln!(
                         "couldn't remove Plaid item {} after a failed connection: {cleanup}",
                         exchange.item_id
@@ -178,11 +160,7 @@ impl PlaidBanks {
     pub(super) async fn forget(&self, bank: NewPlaidBank) {
         let connection_id = &bank.connection.id;
 
-        if let Err(cleanup) = self
-            .api
-            .remove_item(&bank.credentials, &bank.access_token)
-            .await
-        {
+        if let Err(cleanup) = self.api.remove_item(&bank.credentials, &bank.access_token).await {
             eprintln!("couldn't remove the Plaid item for connection {connection_id}: {cleanup}");
         }
 
@@ -192,11 +170,7 @@ impl PlaidBanks {
         }
     }
 
-    pub(super) async fn disconnect(
-        &self,
-        connection_id: &str,
-        environment: PlaidEnvironment,
-    ) -> AppResult<bool> {
+    pub(super) async fn disconnect(&self, connection_id: &str, environment: PlaidEnvironment) -> AppResult<bool> {
         let token_key = SecretKey::plaid_access_token(connection_id);
         let removed = self.remove_item(environment, &token_key).await?;
 
@@ -204,11 +178,7 @@ impl PlaidBanks {
         Ok(removed)
     }
 
-    async fn remove_item(
-        &self,
-        environment: PlaidEnvironment,
-        token_key: &SecretKey,
-    ) -> AppResult<bool> {
+    async fn remove_item(&self, environment: PlaidEnvironment, token_key: &SecretKey) -> AppResult<bool> {
         let credentials = self.source.credentials().await?;
         let access_token = self.tokens.get(token_key).await?;
 

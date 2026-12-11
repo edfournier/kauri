@@ -26,7 +26,7 @@ export const commands = {
 	listBankConnections: (options?: InvokeOptions) => __TAURI_INVOKE<BankConnection[]>("list_bank_connections", undefined, options),
 	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
 	connectPlaidBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_plaid_bank", { link }, options),
-	addBankAccounts: (connectionId: string, choices: BankAccountChoice[], options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("add_bank_accounts", { connectionId, choices }, options),
+	updateBankAccounts: (connectionId: string, changes: BankAccountChanges, options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("update_bank_accounts", { connectionId, changes }, options),
 	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),
 };
 
@@ -67,6 +67,11 @@ export type BankAccount = {
 	isoCurrencyCode?: string | null,
 };
 
+export type BankAccountChanges = {
+	add: BankAccountChoice[],
+	unlink: string[],
+};
+
 export type BankAccountChoice = {
 	bankAccountId: string,
 	target: BankAccountTarget,
@@ -76,7 +81,9 @@ export type BankAccountKind = "checking" | "savings" | "credit_card" | "loan" | 
 
 export type BankAccountTarget = {
 	kind: "new",
-} & NewAccountFromBank;
+} & NewAccountFromBank | {
+	kind: "existing",
+} & ExistingAccountForBank;
 
 export type BankConnection = {
 	id: string,
@@ -109,6 +116,10 @@ export type BudgetCategoryUpdate = {
 };
 
 export type CategoryKind = "expense" | "income";
+
+export type ExistingAccountForBank = {
+	accountId: string,
+};
 
 export type FinanceTransaction = {
 	id: string,

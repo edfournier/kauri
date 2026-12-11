@@ -17,14 +17,7 @@ const LIST_SQL: &str = concat!(select_accounts!(), " ORDER BY a.name");
 const GET_SQL: &str = concat!(select_accounts!(), " WHERE a.id = ?1");
 const LIST_BY_NAME_SQL: &str = concat!(select_accounts!(), " WHERE a.name = ?1 ORDER BY a.id");
 
-type AccountRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+type AccountRow = (String, String, String, Option<String>, Option<String>, Option<String>);
 
 fn account(row: AccountRow) -> AppResult<Account> {
     let (id, name, account_type, connection_id, institution_name, mask) = row;
@@ -44,9 +37,7 @@ fn account(row: AccountRow) -> AppResult<Account> {
 #[async_trait]
 impl AccountStore for SqliteStore {
     async fn list_accounts(&self) -> AppResult<Vec<Account>> {
-        let rows = sqlx::query_as::<_, AccountRow>(LIST_SQL)
-            .fetch_all(&self.pool)
-            .await?;
+        let rows = sqlx::query_as::<_, AccountRow>(LIST_SQL).fetch_all(&self.pool).await?;
         rows.into_iter().map(account).collect()
     }
 
@@ -111,14 +102,8 @@ mod tests {
     #[tokio::test]
     async fn lists_accounts_by_name_and_finds_every_match_ignoring_case() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        store
-            .insert_account(&new_account("2", "Wallet"))
-            .await
-            .unwrap();
-        store
-            .insert_account(&new_account("1", "Chequing"))
-            .await
-            .unwrap();
+        store.insert_account(&new_account("2", "Wallet")).await.unwrap();
+        store.insert_account(&new_account("1", "Chequing")).await.unwrap();
 
         let names: Vec<_> = store
             .list_accounts()
@@ -128,10 +113,7 @@ mod tests {
             .map(|account| account.name)
             .collect();
         assert_eq!(names, ["Chequing", "Wallet"]);
-        store
-            .insert_account(&new_account("3", "wallet"))
-            .await
-            .unwrap();
+        store.insert_account(&new_account("3", "wallet")).await.unwrap();
         let ids: Vec<_> = store
             .find_accounts_by_name("WALLET")
             .await
@@ -146,19 +128,13 @@ mod tests {
     #[tokio::test]
     async fn updates_and_deletes_accounts() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        store
-            .insert_account(&new_account("1", "Wallet"))
-            .await
-            .unwrap();
+        store.insert_account(&new_account("1", "Wallet")).await.unwrap();
 
         let mut card = new_account("1", "Visa");
         card.account_type = AccountType::CreditCard;
         assert!(store.update_account(&card).await.unwrap());
         assert_eq!(store.find_account("1").await.unwrap().unwrap(), card);
-        assert!(!store
-            .update_account(&new_account("missing", "Other"))
-            .await
-            .unwrap());
+        assert!(!store.update_account(&new_account("missing", "Other")).await.unwrap());
 
         assert!(store.delete_account("1").await.unwrap());
         assert!(!store.delete_account("1").await.unwrap());

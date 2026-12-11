@@ -8,6 +8,7 @@ import { useBankMutations } from "../../hooks/use-banks";
 type BankGroupProps = {
     connection: BankConnection;
     children: ReactNode;
+    onManage: () => void;
     onNotice: (message: string) => void;
 };
 
@@ -15,7 +16,7 @@ function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : undefined;
 }
 
-export function BankGroup({ connection, children, onNotice }: BankGroupProps) {
+export function BankGroup({ connection, children, onManage, onNotice }: BankGroupProps) {
     return (
         <section className="rounded-2xl border border-stone-200 bg-white">
             <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
@@ -32,14 +33,23 @@ export function BankGroup({ connection, children, onNotice }: BankGroupProps) {
                         </span>
                     )}
                 </div>
-                <DisconnectBank connection={connection} onNotice={onNotice} />
+                <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={onManage}
+                        className="rounded-full px-3 py-1.5 text-sm font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                    >
+                        Manage
+                    </button>
+                    <DisconnectBank connection={connection} onNotice={onNotice} />
+                </div>
             </header>
             {children}
         </section>
     );
 }
 
-function DisconnectBank({ connection, onNotice }: Omit<BankGroupProps, "children">) {
+function DisconnectBank({ connection, onNotice }: Pick<BankGroupProps, "connection" | "onNotice">) {
     const [confirming, setConfirming] = useState(false);
 
     const { disconnect } = useBankMutations();

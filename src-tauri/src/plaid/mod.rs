@@ -3,9 +3,8 @@ mod types;
 
 pub use http::HttpPlaidClient;
 pub use types::{
-    LinkToken, LinkTokenRequest, PersonalFinanceCategory, PlaidAccount, PlaidBalances,
-    PlaidProduct, PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
-    TransactionsUpdateStatus,
+    LinkToken, LinkTokenRequest, PersonalFinanceCategory, PlaidAccount, PlaidBalances, PlaidProduct, PlaidTransaction,
+    PublicTokenExchange, RemovedTransaction, TransactionsSyncPage, TransactionsUpdateStatus,
 };
 
 use std::fmt;
@@ -80,11 +79,7 @@ impl std::error::Error for PlaidError {}
 
 #[async_trait]
 pub trait PlaidApi: Send + Sync {
-    async fn verify_credentials(
-        &self,
-        credentials: &PlaidCredentials,
-        country_codes: &[String],
-    ) -> PlaidResult<()>;
+    async fn verify_credentials(&self, credentials: &PlaidCredentials, country_codes: &[String]) -> PlaidResult<()>;
     async fn create_link_token(
         &self,
         credentials: &PlaidCredentials,
@@ -106,9 +101,5 @@ pub trait PlaidApi: Send + Sync {
         access_token: &Secret,
         cursor: Option<&str>,
     ) -> PlaidResult<TransactionsSyncPage>;
-    async fn remove_item(
-        &self,
-        credentials: &PlaidCredentials,
-        access_token: &Secret,
-    ) -> PlaidResult<()>;
+    async fn remove_item(&self, credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<()>;
 }

@@ -42,11 +42,7 @@ impl AccountService {
         Ok(account)
     }
 
-    pub async fn update_account(
-        &self,
-        account_id: &str,
-        details: &AccountDetails,
-    ) -> AppResult<Account> {
+    pub async fn update_account(&self, account_id: &str, details: &AccountDetails) -> AppResult<Account> {
         let Some(account) = self.accounts.find_account(account_id).await? else {
             return Err(AppError::new("Account not found."));
         };
@@ -94,10 +90,9 @@ impl AccountService {
 mod tests {
     use super::*;
     use crate::models::{
-        AccountType, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus,
-        BankProvider, PlaidEnvironment,
+        AccountType, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider, PlaidEnvironment,
     };
-    use crate::store::{BankConnectionStore, NewLinkedAccount, SqliteStore};
+    use crate::store::{BankAccountLinks, BankConnectionStore, BankLinkUpdate, SqliteStore};
 
     async fn service() -> AccountService {
         AccountService::new(Arc::new(SqliteStore::open_in_memory().await.unwrap()))
@@ -191,15 +186,20 @@ mod tests {
             .await
             .unwrap();
         store
-            .link_new_accounts(&[NewLinkedAccount {
-                bank_account_id: "bank-checking".into(),
-                account: Account {
+            .update_bank_links(&BankLinkUpdate {
+                new_accounts: vec![Account {
                     id: "checking".into(),
                     name: "Plaid Checking".into(),
                     account_type: AccountType::Checking,
                     link: None,
-                },
-            }])
+                }],
+                renamed_accounts: Vec::new(),
+                links: vec![BankAccountLinks {
+                    bank_account_id: "bank-checking".into(),
+                    expected_account_id: None,
+                    account_id: Some("checking".into()),
+                }],
+            })
             .await
             .unwrap();
         service
