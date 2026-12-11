@@ -10,7 +10,7 @@ import type {
 } from "../../gen/bindings";
 import { canBecomeAccount } from "../../domain/accounts";
 import { accounts, sortByName } from "./accounts";
-import type { StubPlaidService } from "./plaid";
+import type { StubPlaidSettingsService } from "./plaid";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -53,7 +53,7 @@ const demoBank: BankConnection = {
 export class StubBankService implements BankService {
     private connections: BankConnection[] = [demoBank];
 
-    constructor(private readonly plaid: StubPlaidService) {}
+    constructor(private readonly plaidSettings: StubPlaidSettingsService) {}
 
     async listConnections(): Promise<BankConnection[]> {
         await pause();
@@ -217,7 +217,7 @@ export class StubBankService implements BankService {
     }
 
     private requireEnvironment() {
-        const environment = this.plaid.environment();
+        const environment = this.plaidSettings.environment();
         if (!environment) {
             throw new Error("Add your Plaid keys in Settings first.");
         }

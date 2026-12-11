@@ -1,17 +1,14 @@
-mod plaid;
-
 use std::sync::Arc;
 
 use uuid::Uuid;
 
-use self::plaid::PlaidBanks;
-use super::plaid::PlaidCredentialSource;
+use super::plaid::{PlaidBanks, PlaidCredentialSource};
+use crate::clients::plaid::PlaidApi;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankDisconnection,
     BankProvider, PlaidLinkSuccess, PlaidLinkToken,
 };
-use crate::plaid::PlaidApi;
 use crate::secrets::SecretStore;
 use crate::store::{AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate};
 
@@ -200,20 +197,20 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
+    use crate::clients::plaid::PlaidProduct;
     use crate::models::{
         AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
         NewAccountFromBank, PlaidCredentialsInput, PlaidEnvironment, TransactionSource, TransactionStatus,
     };
-    use crate::plaid::PlaidProduct;
     use crate::secrets::KeyringSecretStore;
     use crate::secrets::SecretKey;
-    use crate::service::plaid::fake::{keyring, managed_source, FakePlaidApi};
-    use crate::service::PlaidService;
+    use crate::service::plaid::fake::{keyring, FakePlaidApi};
+    use crate::service::PlaidSettingsService;
     use crate::store::{AccountStore, SqliteStore, TransactionStore};
 
     struct Banks {
         service: BankService,
-        keys: PlaidService,
+        keys: PlaidSettingsService,
         api: Arc<FakePlaidApi>,
         secrets: Arc<KeyringSecretStore>,
         store: Arc<SqliteStore>,
@@ -223,10 +220,7 @@ mod tests {
         let api = Arc::new(FakePlaidApi::default());
         let secrets = keyring();
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        let source = Arc::new(PlaidCredentialSource::Byok {
-            secrets: secrets.clone(),
-            settings: store.clone(),
-        });
+        let source = Arc::new(PlaidCredentialSource::new(secrets.clone(), store.clone()));
 
         Banks {
             service: BankService::new(
@@ -236,7 +230,7 @@ mod tests {
                 store.clone(),
                 secrets.clone(),
             ),
-            keys: PlaidService::new(source, api.clone()),
+            keys: PlaidSettingsService::new(source, api.clone()),
             api,
             secrets,
             store,
@@ -257,19 +251,6 @@ mod tests {
         banks
     }
 
-    async fn managed(vars: &[(&str, &str)], environment: Option<PlaidEnvironment>) -> BankService {
-        let source = Arc::new(managed_source(vars, environment));
-        let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-
-        BankService::new(
-            source,
-            Arc::new(FakePlaidApi::default()),
-            store.clone(),
-            store,
-            keyring(),
-        )
-    }
-
     fn link(public_token: &str) -> PlaidLinkSuccess {
         PlaidLinkSuccess {
             public_token: public_token.into(),
@@ -281,13 +262,10 @@ mod tests {
     #[tokio::test]
     async fn link_tokens_require_saved_keys() {
         let Banks { service, .. } = banks().await;
-        let unconfigured_server = managed(&[], None).await;
 
-        let byok_error = service.create_plaid_link_token("local").await.unwrap_err();
-        let managed_error = unconfigured_server.create_plaid_link_token("user-1").await.unwrap_err();
+        let error = service.create_plaid_link_token("local").await.unwrap_err();
 
-        assert!(byok_error.message.contains("Add your Plaid keys"));
-        assert!(managed_error.message.contains("aren't available"));
+        assert!(error.message.contains("Add your Plaid keys"));
     }
 
     #[tokio::test]
@@ -307,19 +285,6 @@ mod tests {
 
         let verified = api.verified_country_codes.lock().unwrap();
         assert_eq!(verified[0], request.country_codes);
-    }
-
-    #[tokio::test]
-    async fn managed_mode_creates_link_tokens_with_server_keys() {
-        let service = managed(
-            &[("KAURI_PLAID_CLIENT_ID", "client"), ("KAURI_PLAID_SECRET", "secret")],
-            Some(PlaidEnvironment::Production),
-        )
-        .await;
-
-        let token = service.create_plaid_link_token("user-1").await.unwrap();
-
-        assert_eq!(token.link_token, "link-production-token");
     }
 
     #[tokio::test]

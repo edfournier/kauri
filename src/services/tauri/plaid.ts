@@ -1,9 +1,9 @@
-import type { PlaidService } from "../../contexts/ServiceContext";
+import type { PlaidSettingsService } from "../../contexts/ServiceContext";
 import type { PlaidCredentialsInput } from "../../gen/bindings";
 import { commands } from "../../gen/bindings";
 import { call } from "./invoke";
 
-export class TauriPlaidService implements PlaidService {
+export class TauriPlaidSettingsService implements PlaidSettingsService {
     getSettings() {
         return call(commands.getPlaidSettings());
     }

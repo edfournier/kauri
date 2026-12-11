@@ -35,26 +35,12 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
                 </div>
             </div>
 
-            {settings.mode === "byok" ? (
-                <ByokPlaidSettings settings={settings} onNotice={onNotice} />
-            ) : (
-                <ManagedPlaidSettings configured={settings.configured} />
-            )}
+            <PlaidKeys settings={settings} onNotice={onNotice} />
         </section>
     );
 }
 
-function ManagedPlaidSettings({ configured }: { configured: boolean }) {
-    return (
-        <p className="rounded-xl bg-stone-50 px-4 py-3 text-sm text-stone-600">
-            {configured
-                ? "Plaid is set up for you. Connect a bank from Accounts."
-                : "Bank connections aren't available yet."}
-        </p>
-    );
-}
-
-function ByokPlaidSettings({ settings, onNotice }: PlaidSettingsSectionProps) {
+function PlaidKeys({ settings, onNotice }: PlaidSettingsSectionProps) {
     const [editing, setEditing] = useState(false);
     const [confirmingRemoval, setConfirmingRemoval] = useState(false);
 

@@ -159,8 +159,6 @@ export type NewTransaction = {
 	accountId: string,
 };
 
-export type PlaidCredentialMode = "byok" | "managed";
-
 export type PlaidCredentialsInput = {
 	clientId: string,
 	secret: string,
@@ -181,7 +179,6 @@ export type PlaidLinkToken = {
 };
 
 export type PlaidSettings = {
-	mode: PlaidCredentialMode,
 	configured: boolean,
 	environment?: PlaidEnvironment | null,
 	clientIdHint?: string | null,

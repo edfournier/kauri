@@ -3,27 +3,27 @@ use std::sync::Arc;
 use chrono::{SecondsFormat, Utc};
 use uuid::Uuid;
 
+use super::{country_codes, plaid_error, PlaidCredentialSource};
+use crate::clients::plaid::{LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentials, PlaidProduct};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider, PlaidEnvironment,
     PlaidLinkSuccess, PlaidLinkToken,
 };
-use crate::plaid::{LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentials, PlaidProduct};
 use crate::secrets::{Secret, SecretKey, SecretStore};
-use crate::service::plaid::{country_codes, plaid_error, PlaidCredentialSource};
 
 const LINK_CLIENT_NAME: &str = "Kauri";
 const LINK_LANGUAGE: &str = "en";
 const LINK_PRODUCTS: [PlaidProduct; 1] = [PlaidProduct::Transactions];
 const TRANSACTION_HISTORY_DAYS: u16 = 730;
 
-pub(super) struct NewPlaidBank {
-    pub(super) connection: BankConnection,
+pub(in crate::service) struct NewPlaidBank {
+    pub(in crate::service) connection: BankConnection,
     credentials: PlaidCredentials,
     access_token: Secret,
 }
 
-pub(super) struct PlaidBanks {
+pub(in crate::service) struct PlaidBanks {
     source: Arc<PlaidCredentialSource>,
     api: Arc<dyn PlaidApi>,
     tokens: Arc<dyn SecretStore>,
@@ -59,7 +59,7 @@ fn bank_account(connection_id: &str, account: PlaidAccount) -> BankAccount {
 }
 
 impl PlaidBanks {
-    pub(super) fn new(
+    pub(in crate::service) fn new(
         source: Arc<PlaidCredentialSource>,
         api: Arc<dyn PlaidApi>,
         tokens: Arc<dyn SecretStore>,
@@ -67,7 +67,7 @@ impl PlaidBanks {
         Self { source, api, tokens }
     }
 
-    pub(super) async fn create_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
+    pub(in crate::service) async fn create_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
         let credentials = self.source.required_credentials().await?;
 
         let request = LinkTokenRequest {
@@ -91,7 +91,11 @@ impl PlaidBanks {
         })
     }
 
-    pub(super) async fn link_bank(&self, connection_id: &str, link: &PlaidLinkSuccess) -> AppResult<NewPlaidBank> {
+    pub(in crate::service) async fn link_bank(
+        &self,
+        connection_id: &str,
+        link: &PlaidLinkSuccess,
+    ) -> AppResult<NewPlaidBank> {
         let credentials = self.source.required_credentials().await?;
 
         let public_token = link.public_token.trim();
@@ -157,7 +161,7 @@ impl PlaidBanks {
         })
     }
 
-    pub(super) async fn forget(&self, bank: NewPlaidBank) {
+    pub(in crate::service) async fn forget(&self, bank: NewPlaidBank) {
         let connection_id = &bank.connection.id;
 
         if let Err(cleanup) = self.api.remove_item(&bank.credentials, &bank.access_token).await {
@@ -170,7 +174,11 @@ impl PlaidBanks {
         }
     }
 
-    pub(super) async fn disconnect(&self, connection_id: &str, environment: PlaidEnvironment) -> AppResult<bool> {
+    pub(in crate::service) async fn disconnect(
+        &self,
+        connection_id: &str,
+        environment: PlaidEnvironment,
+    ) -> AppResult<bool> {
         let token_key = SecretKey::plaid_access_token(connection_id);
         let removed = self.remove_item(environment, &token_key).await?;
 
@@ -200,7 +208,7 @@ impl PlaidBanks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plaid::PlaidBalances;
+    use crate::clients::plaid::PlaidBalances;
 
     fn plaid_account(account_type: &str, subtype: Option<&str>) -> PlaidAccount {
         PlaidAccount {

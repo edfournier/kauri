@@ -1,22 +1,16 @@
-import type { PlaidService } from "../../contexts/ServiceContext";
-import type { PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidSettings } from "../../gen/bindings";
+import type { PlaidSettingsService } from "../../contexts/ServiceContext";
+import type { PlaidCredentialsInput, PlaidEnvironment, PlaidSettings } from "../../gen/bindings";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
-export class StubPlaidService implements PlaidService {
+export class StubPlaidSettingsService implements PlaidSettingsService {
     private credentials: PlaidCredentialsInput | null = null;
-
-    constructor(private readonly mode: PlaidCredentialMode = "byok") {}
 
     async getSettings(): Promise<PlaidSettings> {
         await pause();
-        if (this.mode === "managed") {
-            return { mode: this.mode, configured: true };
-        }
 
         const { credentials } = this;
         return {
-            mode: this.mode,
             configured: credentials !== null,
             environment: credentials?.environment,
             clientIdHint: credentials ? `…${credentials.clientId.slice(-4)}` : undefined,
@@ -25,7 +19,6 @@ export class StubPlaidService implements PlaidService {
 
     async saveCredentials(input: PlaidCredentialsInput) {
         await pause();
-        this.ensureByok();
 
         const clientId = input.clientId.trim();
         const secret = input.secret.trim();
@@ -42,17 +35,10 @@ export class StubPlaidService implements PlaidService {
 
     async clearCredentials() {
         await pause();
-        this.ensureByok();
         this.credentials = null;
     }
 
     environment(): PlaidEnvironment | undefined {
-        return this.mode === "managed" ? "sandbox" : this.credentials?.environment;
-    }
-
-    private ensureByok() {
-        if (this.mode === "managed") {
-            throw new Error("Plaid is managed by this server, so its keys can't be changed here.");
-        }
+        return this.credentials?.environment;
     }
 }

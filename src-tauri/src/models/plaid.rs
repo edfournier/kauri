@@ -15,17 +15,9 @@ text_enum!(PlaidEnvironment {
     Production => "production",
 });
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "lowercase")]
-pub enum PlaidCredentialMode {
-    Byok,
-    Managed,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaidSettings {
-    pub mode: PlaidCredentialMode,
     pub configured: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<PlaidEnvironment>,

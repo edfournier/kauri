@@ -1,7 +1,5 @@
-mod env;
 mod keyring;
 
-pub use env::EnvSecretStore;
 pub use keyring::KeyringSecretStore;
 
 use std::borrow::Cow;
