@@ -10,9 +10,7 @@ pub use banks::{
     BankConnectionStatus, BankDisconnection, BankProvider, ExistingAccountForBank, NewAccountFromBank,
 };
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};
-pub use plaid::{
-    PlaidCredentialMode, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken, PlaidSettings,
-};
+pub use plaid::{PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken, PlaidSettings};
 pub use transactions::{
     FinanceTransaction, NewTransaction, SyncResult, TransactionDirection, TransactionQuery, TransactionSource,
     TransactionStatus,

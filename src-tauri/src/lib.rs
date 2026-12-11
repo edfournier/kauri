@@ -1,17 +1,17 @@
+mod clients;
 mod commands;
 mod error;
 mod models;
-mod plaid;
 mod secrets;
 mod service;
 mod store;
 
+pub use clients::plaid::*;
 pub use error::{AppError, AppResult};
 pub use models::*;
-pub use plaid::*;
-pub use secrets::{EnvSecretStore, KeyringSecretStore, Secret, SecretKey, SecretStore};
+pub use secrets::{KeyringSecretStore, Secret, SecretKey, SecretStore};
 pub use service::{
-    AccountService, BankService, BudgetService, PlaidCredentialSource, PlaidService, TransactionService,
+    AccountService, BankService, BudgetService, PlaidCredentialSource, PlaidSettingsService, TransactionService,
 };
 pub use store::{
     AccountStore, BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore,
@@ -84,12 +84,9 @@ pub fn run() {
             let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(app.config().identifier.clone()));
             let plaid_api: Arc<dyn PlaidApi> = Arc::new(HttpPlaidClient::new()?);
 
-            let plaid_source = Arc::new(PlaidCredentialSource::Byok {
-                secrets: secrets.clone(),
-                settings: store.clone(),
-            });
+            let plaid_source = Arc::new(PlaidCredentialSource::new(secrets.clone(), store.clone()));
 
-            app.manage(PlaidService::new(plaid_source.clone(), plaid_api.clone()));
+            app.manage(PlaidSettingsService::new(plaid_source.clone(), plaid_api.clone()));
             app.manage(BankService::new(
                 plaid_source,
                 plaid_api,

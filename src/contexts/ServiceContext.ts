@@ -23,7 +23,7 @@ export interface Services {
     accounts: AccountService;
     transactions: TransactionService;
     budgets: BudgetService;
-    plaid: PlaidService;
+    plaidSettings: PlaidSettingsService;
     banks: BankService;
 }
 
@@ -51,7 +51,7 @@ export interface BudgetService {
     setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void>;
 }
 
-export interface PlaidService {
+export interface PlaidSettingsService {
     getSettings(): Promise<PlaidSettings>;
     saveCredentials(credentials: PlaidCredentialsInput): Promise<PlaidSettings>;
     clearCredentials(): Promise<void>;

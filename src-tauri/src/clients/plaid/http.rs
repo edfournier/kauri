@@ -234,7 +234,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::plaid::TransactionsUpdateStatus;
+    use crate::clients::plaid::TransactionsUpdateStatus;
 
     fn credentials() -> PlaidCredentials {
         PlaidCredentials {

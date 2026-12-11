@@ -8,25 +8,25 @@ export const plaidKeys = {
 };
 
 export function usePlaidSettings() {
-    const { plaid } = useServices();
+    const { plaidSettings } = useServices();
     return useQuery({
         queryKey: plaidKeys.settings,
-        queryFn: () => plaid.getSettings(),
+        queryFn: () => plaidSettings.getSettings(),
     });
 }
 
 export function usePlaidMutations() {
-    const { plaid } = useServices();
+    const { plaidSettings } = useServices();
 
     const queryClient = useQueryClient();
 
     const save = useMutation({
-        mutationFn: (credentials: PlaidCredentialsInput) => plaid.saveCredentials(credentials),
+        mutationFn: (credentials: PlaidCredentialsInput) => plaidSettings.saveCredentials(credentials),
         onSuccess: (settings) => queryClient.setQueryData(plaidKeys.settings, settings),
     });
 
     const clear = useMutation({
-        mutationFn: () => plaid.clearCredentials(),
+        mutationFn: () => plaidSettings.clearCredentials(),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: plaidKeys.all }),
     });
 
