@@ -17,35 +17,27 @@ fn category((id, name, kind): CategoryRow) -> AppResult<BudgetCategory> {
 #[async_trait]
 impl CategoryStore for SqliteStore {
     async fn list_categories(&self) -> AppResult<Vec<BudgetCategory>> {
-        let rows = sqlx::query_as::<_, CategoryRow>(
-            "SELECT id, name, kind FROM categories ORDER BY rowid",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query_as::<_, CategoryRow>("SELECT id, name, kind FROM categories ORDER BY rowid")
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter().map(category).collect()
     }
 
     async fn find_category(&self, id: &str) -> AppResult<Option<BudgetCategory>> {
-        let row =
-            sqlx::query_as::<_, CategoryRow>("SELECT id, name, kind FROM categories WHERE id = ?1")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row = sqlx::query_as::<_, CategoryRow>("SELECT id, name, kind FROM categories WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
         row.map(category).transpose()
     }
 
-    async fn find_category_by_name(
-        &self,
-        kind: CategoryKind,
-        name: &str,
-    ) -> AppResult<Option<BudgetCategory>> {
-        let row = sqlx::query_as::<_, CategoryRow>(
-            "SELECT id, name, kind FROM categories WHERE kind = ?1 AND name = ?2",
-        )
-        .bind(kind.as_str())
-        .bind(name)
-        .fetch_optional(&self.pool)
-        .await?;
+    async fn find_category_by_name(&self, kind: CategoryKind, name: &str) -> AppResult<Option<BudgetCategory>> {
+        let row =
+            sqlx::query_as::<_, CategoryRow>("SELECT id, name, kind FROM categories WHERE kind = ?1 AND name = ?2")
+                .bind(kind.as_str())
+                .bind(name)
+                .fetch_optional(&self.pool)
+                .await?;
         row.map(category).transpose()
     }
 
@@ -92,10 +84,7 @@ mod tests {
     async fn store_with(categories: &[(&str, &str)]) -> SqliteStore {
         let store = SqliteStore::open_in_memory().await.unwrap();
         for (id, name) in categories {
-            store
-                .insert_category(&new_category(id, name))
-                .await
-                .unwrap();
+            store.insert_category(&new_category(id, name)).await.unwrap();
         }
         store
     }
@@ -106,10 +95,7 @@ mod tests {
         assert!(store.list_categories().await.unwrap().is_empty());
 
         for (id, name) in [("rent", "Rent"), ("gas", "Gas"), ("car", "Car Maintenance")] {
-            store
-                .insert_category(&new_category(id, name))
-                .await
-                .unwrap();
+            store.insert_category(&new_category(id, name)).await.unwrap();
         }
         let names: Vec<_> = store
             .list_categories()
@@ -125,10 +111,7 @@ mod tests {
     async fn finds_categories_by_id_and_by_kind_and_name_ignoring_case() {
         let store = store_with(&[("rent", "Rent")]).await;
 
-        assert_eq!(
-            store.find_category("rent").await.unwrap().unwrap().name,
-            "Rent"
-        );
+        assert_eq!(store.find_category("rent").await.unwrap().unwrap().name, "Rent");
         assert_eq!(
             store
                 .find_category_by_name(CategoryKind::Expense, "RENT")
@@ -152,10 +135,7 @@ mod tests {
         let mut other_income = new_category("other-2", "other");
         other_income.kind = CategoryKind::Income;
 
-        assert!(store
-            .insert_category(&new_category("other-3", "other"))
-            .await
-            .is_err());
+        assert!(store.insert_category(&new_category("other-3", "other")).await.is_err());
         store.insert_category(&other_income).await.unwrap();
     }
 
@@ -164,10 +144,7 @@ mod tests {
         let store = store_with(&[("rent", "Rent")]).await;
 
         store.rename_category("rent", "Housing").await.unwrap();
-        assert_eq!(
-            store.find_category("rent").await.unwrap().unwrap().name,
-            "Housing"
-        );
+        assert_eq!(store.find_category("rent").await.unwrap().unwrap().name, "Housing");
 
         assert!(store.delete_category("rent").await.unwrap());
         assert!(!store.delete_category("rent").await.unwrap());

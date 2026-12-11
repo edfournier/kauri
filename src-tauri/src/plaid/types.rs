@@ -139,8 +139,7 @@ mod tests {
 
     #[test]
     fn unknown_update_status_falls_back() {
-        let status: TransactionsUpdateStatus =
-            serde_json::from_str("\"TRANSACTIONS_UPDATE_STATUS_UNKNOWN\"").unwrap();
+        let status: TransactionsUpdateStatus = serde_json::from_str("\"TRANSACTIONS_UPDATE_STATUS_UNKNOWN\"").unwrap();
         let future: TransactionsUpdateStatus = serde_json::from_str("\"SOMETHING_NEW\"").unwrap();
 
         assert_eq!(status, TransactionsUpdateStatus::Unknown);

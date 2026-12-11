@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Toast } from "../../components/ui/Toast";
-import type { Account, AccountDetails, BankAccountChoice, BankConnection } from "../../gen/bindings";
+import type { Account, AccountDetails, BankAccountChanges, BankConnection } from "../../gen/bindings";
 import { useAccountMutations, useAccounts } from "../../hooks/use-accounts";
 import { useBankConnections, useBankMutations } from "../../hooks/use-banks";
 import { usePlaidSettings } from "../../hooks/use-plaid";
@@ -13,6 +13,8 @@ import { BankGroup } from "./BankGroup";
 import { useConnectBank } from "./use-connect-bank";
 
 type Editing = { mode: "add" } | { mode: "edit"; account: Account };
+
+type Picking = { connection: BankConnection; afterConnect: boolean };
 
 function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : undefined;
@@ -27,15 +29,15 @@ export function AccountsPage() {
     const connections = useBankConnections();
     const plaidSettings = usePlaidSettings();
     const mutations = useAccountMutations();
-    const { addAccounts } = useBankMutations();
+    const { updateAccounts } = useBankMutations();
 
     const [choosingMethod, setChoosingMethod] = useState(false);
     const [editing, setEditing] = useState<Editing>();
-    const [picking, setPicking] = useState<BankConnection>();
+    const [picking, setPicking] = useState<Picking>();
     const [deleting, setDeleting] = useState<Account>();
     const [toast, setToast] = useState("");
 
-    const connectBank = useConnectBank(setPicking);
+    const connectBank = useConnectBank((connection) => setPicking({ connection, afterConnect: true }));
 
     const canConnect = plaidSettings.data?.configured ?? false;
     const saveMutation = editing?.mode === "edit" ? mutations.update : mutations.create;
@@ -73,26 +75,30 @@ export function AccountsPage() {
 
     function closePicker() {
         setPicking(undefined);
-        addAccounts.reset();
+        updateAccounts.reset();
     }
 
     function skipPicking() {
-        if (picking) {
-            setToast(`Connected ${bankName(picking)}`);
+        if (picking?.afterConnect) {
+            setToast(`Connected ${bankName(picking.connection)}`);
         }
         closePicker();
     }
 
-    function addFromBank(choices: BankAccountChoice[]) {
+    function saveBankAccounts(changes: BankAccountChanges) {
         if (!picking) {
             return;
         }
-        addAccounts.mutate(
-            { connectionId: picking.id, choices },
+        const { connection, afterConnect } = picking;
+        updateAccounts.mutate(
+            { connectionId: connection.id, changes },
             {
                 onSuccess: (added) => {
+                    const count = added.length === 1 ? "1 account" : `${added.length} accounts`;
                     setToast(
-                        `Added ${added.length === 1 ? "1 account" : `${added.length} accounts`} from ${bankName(picking)}`,
+                        afterConnect
+                            ? `Added ${count} from ${bankName(connection)}`
+                            : `Saved accounts from ${bankName(connection)}`,
                     );
                     closePicker();
                 },
@@ -163,9 +169,14 @@ export function AccountsPage() {
                             (account) => account.link?.connectionId === connection.id,
                         );
                         return (
-                            <BankGroup key={connection.id} connection={connection} onNotice={setToast}>
+                            <BankGroup
+                                key={connection.id}
+                                connection={connection}
+                                onManage={() => setPicking({ connection, afterConnect: false })}
+                                onNotice={setToast}
+                            >
                                 {bankAccounts.length ? (
-                                    <AccountList accounts={bankAccounts} onEdit={editAccount} onDelete={setDeleting} />
+                                    <AccountList accounts={bankAccounts} onEdit={editAccount} />
                                 ) : (
                                     <p className="px-5 py-4 text-sm text-stone-500">
                                         No accounts added from this bank.
@@ -177,9 +188,7 @@ export function AccountsPage() {
 
                     {manualAccounts.length > 0 && (
                         <section className="rounded-2xl border border-stone-200 bg-white">
-                            {banks.length > 0 && (
-                                <h2 className="px-5 py-4 font-semibold text-stone-900">Other accounts</h2>
-                            )}
+                            {banks.length > 0 && <h2 className="px-5 py-4 font-semibold text-stone-900">Manual</h2>}
                             <AccountList accounts={manualAccounts} onEdit={editAccount} onDelete={setDeleting} />
                         </section>
                     )}
@@ -212,11 +221,13 @@ export function AccountsPage() {
 
             {picking && (
                 <BankAccountPicker
-                    connection={picking}
-                    saving={addAccounts.isPending}
-                    error={errorMessage(addAccounts.error)}
+                    connection={picking.connection}
+                    accounts={allAccounts}
+                    afterConnect={picking.afterConnect}
+                    saving={updateAccounts.isPending}
+                    error={errorMessage(updateAccounts.error)}
                     onSkip={skipPicking}
-                    onAdd={addFromBank}
+                    onSave={saveBankAccounts}
                 />
             )}
 

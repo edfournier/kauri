@@ -11,12 +11,11 @@ pub use models::*;
 pub use plaid::*;
 pub use secrets::{EnvSecretStore, KeyringSecretStore, Secret, SecretKey, SecretStore};
 pub use service::{
-    AccountService, BankService, BudgetService, PlaidCredentialSource, PlaidService,
-    TransactionService,
+    AccountService, BankService, BudgetService, PlaidCredentialSource, PlaidService, TransactionService,
 };
 pub use store::{
-    AccountStore, BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore,
-    SqliteStore, TransactionStore,
+    AccountStore, BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore,
+    TransactionStore,
 };
 
 use std::sync::Arc;
@@ -51,7 +50,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::list_bank_connections,
             commands::create_plaid_link_token,
             commands::connect_plaid_bank,
-            commands::add_bank_accounts,
+            commands::update_bank_accounts,
             commands::disconnect_bank,
         ])
         .dangerously_cast_bigints_to_number()
@@ -82,8 +81,7 @@ pub fn run() {
             let store = Arc::new(tauri::async_runtime::block_on(SqliteStore::open(
                 &data_dir.join(DATABASE_FILE),
             ))?);
-            let secrets: Arc<dyn SecretStore> =
-                Arc::new(KeyringSecretStore::new(app.config().identifier.clone()));
+            let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(app.config().identifier.clone()));
             let plaid_api: Arc<dyn PlaidApi> = Arc::new(HttpPlaidClient::new()?);
 
             let plaid_source = Arc::new(PlaidCredentialSource::Byok {

@@ -3,8 +3,7 @@ use async_trait::async_trait;
 use super::{parsed, SqliteStore};
 use crate::store::TransactionStore;
 use crate::{
-    AppResult, FinanceTransaction, TransactionDirection, TransactionQuery, TransactionSource,
-    TransactionStatus,
+    AppResult, FinanceTransaction, TransactionDirection, TransactionQuery, TransactionSource, TransactionStatus,
 };
 
 macro_rules! columns {
@@ -37,11 +36,7 @@ const LIST_YEAR_SQL: &str = concat!(
       ORDER BY t.date DESC, t.rowid DESC"
 );
 
-const GET_SQL: &str = concat!(
-    "SELECT ",
-    columns!(),
-    " FROM transactions t WHERE t.id = ?1"
-);
+const GET_SQL: &str = concat!("SELECT ", columns!(), " FROM transactions t WHERE t.id = ?1");
 
 type TransactionRow = (
     String,
@@ -64,18 +59,7 @@ fn direction_str(direction: TransactionDirection) -> &'static str {
 }
 
 fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
-    let (
-        id,
-        date,
-        description,
-        merchant,
-        amount_cents,
-        status,
-        category_id,
-        category_hint,
-        account_id,
-        source,
-    ) = row;
+    let (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_id, source) = row;
     Ok(FinanceTransaction {
         id,
         date,
@@ -92,10 +76,7 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
 
 #[async_trait]
 impl TransactionStore for SqliteStore {
-    async fn list_transactions(
-        &self,
-        query: &TransactionQuery,
-    ) -> AppResult<Vec<FinanceTransaction>> {
+    async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>> {
         let rows = sqlx::query_as::<_, TransactionRow>(LIST_MONTH_SQL)
             .bind(&query.month)
             .bind(query.direction.map(direction_str))
@@ -169,12 +150,7 @@ mod tests {
     use crate::store::{AccountStore, CategoryStore};
     use crate::{Account, AccountType, BudgetCategory, CategoryKind};
 
-    fn transaction(
-        id: &str,
-        date: &str,
-        description: &str,
-        category_id: Option<&str>,
-    ) -> FinanceTransaction {
+    fn transaction(id: &str, date: &str, description: &str, category_id: Option<&str>) -> FinanceTransaction {
         FinanceTransaction {
             id: id.into(),
             date: date.into(),
@@ -235,10 +211,7 @@ mod tests {
     async fn lists_a_month_newest_first() {
         let store = seeded_store().await;
 
-        let december = store
-            .list_transactions(&query("2026-12", ""))
-            .await
-            .unwrap();
+        let december = store.list_transactions(&query("2026-12", "")).await.unwrap();
         let descriptions: Vec<_> = december.iter().map(|t| t.description.as_str()).collect();
         assert_eq!(descriptions, ["Bus pass", "Lunch"]);
     }
@@ -247,22 +220,13 @@ mod tests {
     async fn searches_description_category_and_account_names_ignoring_case() {
         let store = seeded_store().await;
 
-        let by_description = store
-            .list_transactions(&query("2026-12", "bus"))
-            .await
-            .unwrap();
+        let by_description = store.list_transactions(&query("2026-12", "bus")).await.unwrap();
         assert_eq!(by_description.len(), 1);
 
-        let by_category_name = store
-            .list_transactions(&query("2026-12", "GROCER"))
-            .await
-            .unwrap();
+        let by_category_name = store.list_transactions(&query("2026-12", "GROCER")).await.unwrap();
         assert_eq!(by_category_name[0].description, "Lunch");
 
-        let by_account_name = store
-            .list_transactions(&query("2026-12", "wallet"))
-            .await
-            .unwrap();
+        let by_account_name = store.list_transactions(&query("2026-12", "wallet")).await.unwrap();
         assert_eq!(by_account_name.len(), 2);
     }
 
@@ -272,11 +236,7 @@ mod tests {
 
         store.delete_account("wallet").await.unwrap();
 
-        assert!(store
-            .list_transactions_for_year(2026)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(store.list_transactions_for_year(2026).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -302,10 +262,7 @@ mod tests {
 
         let mut by_category = query("2026-12", "");
         by_category.category_id = Some("groceries".into());
-        assert_eq!(
-            store.list_transactions(&by_category).await.unwrap().len(),
-            2
-        );
+        assert_eq!(store.list_transactions(&by_category).await.unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -316,10 +273,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            store.list_transactions_for_year(2026).await.unwrap().len(),
-            3
-        );
+        assert_eq!(store.list_transactions_for_year(2026).await.unwrap().len(), 3);
     }
 
     #[tokio::test]
@@ -332,19 +286,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(updated.category_id.as_deref(), Some("groceries"));
-        assert!(store
-            .set_transaction_category("missing", None)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(store.set_transaction_category("missing", None).await.unwrap().is_none());
 
         store.delete_category("groceries").await.unwrap();
-        let listed = store
-            .list_transactions(&query("2026-12", ""))
-            .await
-            .unwrap();
-        assert!(listed
-            .iter()
-            .all(|transaction| transaction.category_id.is_none()));
+        let listed = store.list_transactions(&query("2026-12", "")).await.unwrap();
+        assert!(listed.iter().all(|transaction| transaction.category_id.is_none()));
     }
 }

@@ -7,7 +7,7 @@ const columns = "grid-cols-[minmax(160px,2fr)_minmax(110px,1fr)_minmax(90px,1fr)
 type AccountListProps = {
     accounts: Account[];
     onEdit: (account: Account) => void;
-    onDelete: (account: Account) => void;
+    onDelete?: (account: Account) => void;
 };
 
 export function AccountList({ accounts, onEdit, onDelete }: AccountListProps) {
@@ -36,14 +36,16 @@ export function AccountList({ accounts, onEdit, onDelete }: AccountListProps) {
                             >
                                 <Pencil aria-hidden="true" className="size-4" />
                             </button>
-                            <button
-                                type="button"
-                                aria-label={`Delete ${account.name}`}
-                                onClick={() => onDelete(account)}
-                                className="grid size-8 place-items-center rounded-lg text-stone-500 hover:bg-rose-50 hover:text-rose-700"
-                            >
-                                <Trash2 aria-hidden="true" className="size-4" />
-                            </button>
+                            {onDelete && (
+                                <button
+                                    type="button"
+                                    aria-label={`Delete ${account.name}`}
+                                    onClick={() => onDelete(account)}
+                                    className="grid size-8 place-items-center rounded-lg text-stone-500 hover:bg-rose-50 hover:text-rose-700"
+                                >
+                                    <Trash2 aria-hidden="true" className="size-4" />
+                                </button>
+                            )}
                         </span>
                     </li>
                 ))}

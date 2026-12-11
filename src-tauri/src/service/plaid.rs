@@ -67,8 +67,7 @@ impl PlaidCredentialSource {
         let secret = secrets.get(&SecretKey::PlaidSecret).await?;
         let environment = self.environment().await?;
 
-        let (Some(client_id), Some(secret), Some(environment)) = (client_id, secret, environment)
-        else {
+        let (Some(client_id), Some(secret), Some(environment)) = (client_id, secret, environment) else {
             return Ok(None);
         };
 
@@ -153,10 +152,9 @@ impl PlaidService {
         let credentials = self.source.credentials().await?;
 
         let (environment, client_id_hint) = match (&credentials, mode) {
-            (Some(credentials), PlaidCredentialMode::Byok) => (
-                Some(credentials.environment),
-                Some(hint(&credentials.client_id)),
-            ),
+            (Some(credentials), PlaidCredentialMode::Byok) => {
+                (Some(credentials.environment), Some(hint(&credentials.client_id)))
+            }
             _ => (None, None),
         };
 
@@ -168,10 +166,7 @@ impl PlaidService {
         })
     }
 
-    pub async fn save_credentials(
-        &self,
-        input: &PlaidCredentialsInput,
-    ) -> AppResult<PlaidSettings> {
+    pub async fn save_credentials(&self, input: &PlaidCredentialsInput) -> AppResult<PlaidSettings> {
         let (secrets, settings) = self.source.byok_stores()?;
 
         let credentials = PlaidCredentials {
@@ -186,19 +181,11 @@ impl PlaidService {
             .map_err(plaid_error)?;
 
         secrets
-            .set(
-                &SecretKey::PlaidClientId,
-                &Secret::new(credentials.client_id.as_str()),
-            )
+            .set(&SecretKey::PlaidClientId, &Secret::new(credentials.client_id.as_str()))
             .await?;
-        secrets
-            .set(&SecretKey::PlaidSecret, &credentials.secret)
-            .await?;
+        secrets.set(&SecretKey::PlaidSecret, &credentials.secret).await?;
         settings
-            .set_setting(
-                SettingKey::PlaidEnvironment,
-                credentials.environment.as_str(),
-            )
+            .set_setting(SettingKey::PlaidEnvironment, credentials.environment.as_str())
             .await?;
 
         self.get_settings().await
@@ -210,9 +197,7 @@ impl PlaidService {
         for key in &PLAID_SECRET_KEYS {
             secrets.delete(key).await?;
         }
-        settings
-            .delete_setting(SettingKey::PlaidEnvironment)
-            .await?;
+        settings.delete_setting(SettingKey::PlaidEnvironment).await?;
         Ok(())
     }
 }
@@ -228,8 +213,8 @@ pub(super) mod fake {
     use super::PlaidCredentialSource;
     use crate::models::PlaidEnvironment;
     use crate::plaid::{
-        LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidBalances,
-        PlaidCredentials, PlaidError, PlaidResult, PublicTokenExchange, TransactionsSyncPage,
+        LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidBalances, PlaidCredentials,
+        PlaidError, PlaidResult, PublicTokenExchange, TransactionsSyncPage,
     };
     use crate::secrets::{EnvSecretStore, KeyringSecretStore, Secret};
 
@@ -252,10 +237,7 @@ pub(super) mod fake {
         ))
     }
 
-    pub fn managed_source(
-        vars: &[(&str, &str)],
-        environment: Option<PlaidEnvironment>,
-    ) -> PlaidCredentialSource {
+    pub fn managed_source(vars: &[(&str, &str)], environment: Option<PlaidEnvironment>) -> PlaidCredentialSource {
         let vars: HashMap<String, String> = vars
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -289,10 +271,7 @@ pub(super) mod fake {
             _credentials: &PlaidCredentials,
             country_codes: &[String],
         ) -> PlaidResult<()> {
-            self.verified_country_codes
-                .lock()
-                .unwrap()
-                .push(country_codes.to_vec());
+            self.verified_country_codes.lock().unwrap().push(country_codes.to_vec());
 
             if !self.rejects_keys.load(Ordering::SeqCst) {
                 return Ok(());
@@ -368,11 +347,7 @@ pub(super) mod fake {
             unreachable!("no service syncs transactions yet")
         }
 
-        async fn remove_item(
-            &self,
-            _credentials: &PlaidCredentials,
-            access_token: &Secret,
-        ) -> PlaidResult<()> {
+        async fn remove_item(&self, _credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<()> {
             if self.remove_unreachable.load(Ordering::SeqCst) {
                 return Err(PlaidError::Transport("connection reset".into()));
             }
@@ -477,15 +452,9 @@ mod tests {
             ..
         } = byok().await;
 
-        service
-            .save_credentials(&input("client", "secret"))
-            .await
-            .unwrap();
+        service.save_credentials(&input("client", "secret")).await.unwrap();
 
-        let environment = settings
-            .get_setting(SettingKey::PlaidEnvironment)
-            .await
-            .unwrap();
+        let environment = settings.get_setting(SettingKey::PlaidEnvironment).await.unwrap();
         assert_eq!(environment.as_deref(), Some("sandbox"));
 
         let secret = secrets.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
@@ -496,18 +465,9 @@ mod tests {
     async fn rejects_blank_or_malformed_keys() {
         let Byok { service, .. } = byok().await;
 
-        assert!(service
-            .save_credentials(&input("", "secret"))
-            .await
-            .is_err());
-        assert!(service
-            .save_credentials(&input("client", "  "))
-            .await
-            .is_err());
-        assert!(service
-            .save_credentials(&input("client id", "secret"))
-            .await
-            .is_err());
+        assert!(service.save_credentials(&input("", "secret")).await.is_err());
+        assert!(service.save_credentials(&input("client", "  ")).await.is_err());
+        assert!(service.save_credentials(&input("client id", "secret")).await.is_err());
         assert!(service
             .save_credentials(&input("client", &"a".repeat(MAX_KEY_LENGTH + 1)))
             .await
@@ -518,13 +478,8 @@ mod tests {
 
     #[tokio::test]
     async fn clearing_removes_keys_and_environment() {
-        let Byok {
-            service, settings, ..
-        } = byok().await;
-        service
-            .save_credentials(&input("client", "secret"))
-            .await
-            .unwrap();
+        let Byok { service, settings, .. } = byok().await;
+        service.save_credentials(&input("client", "secret")).await.unwrap();
 
         service.clear_credentials().await.unwrap();
 
@@ -538,31 +493,18 @@ mod tests {
 
     #[tokio::test]
     async fn missing_environment_reads_as_unconfigured() {
-        let Byok {
-            service, settings, ..
-        } = byok().await;
-        service
-            .save_credentials(&input("client", "secret"))
-            .await
-            .unwrap();
+        let Byok { service, settings, .. } = byok().await;
+        service.save_credentials(&input("client", "secret")).await.unwrap();
 
-        settings
-            .delete_setting(SettingKey::PlaidEnvironment)
-            .await
-            .unwrap();
+        settings.delete_setting(SettingKey::PlaidEnvironment).await.unwrap();
 
         assert!(!service.get_settings().await.unwrap().configured);
     }
 
     #[tokio::test]
     async fn unknown_stored_environment_is_an_error() {
-        let Byok {
-            service, settings, ..
-        } = byok().await;
-        service
-            .save_credentials(&input("client", "secret"))
-            .await
-            .unwrap();
+        let Byok { service, settings, .. } = byok().await;
+        service.save_credentials(&input("client", "secret")).await.unwrap();
 
         settings
             .set_setting(SettingKey::PlaidEnvironment, "development")
@@ -575,10 +517,7 @@ mod tests {
     #[tokio::test]
     async fn managed_mode_reports_configuration_without_details() {
         let service = managed(
-            &[
-                ("KAURI_PLAID_CLIENT_ID", "client"),
-                ("KAURI_PLAID_SECRET", "secret"),
-            ],
+            &[("KAURI_PLAID_CLIENT_ID", "client"), ("KAURI_PLAID_SECRET", "secret")],
             Some(PlaidEnvironment::Production),
         );
 
@@ -596,16 +535,10 @@ mod tests {
     #[tokio::test]
     async fn managed_mode_without_full_config_is_unconfigured() {
         let keys_only = managed(
-            &[
-                ("KAURI_PLAID_CLIENT_ID", "client"),
-                ("KAURI_PLAID_SECRET", "secret"),
-            ],
+            &[("KAURI_PLAID_CLIENT_ID", "client"), ("KAURI_PLAID_SECRET", "secret")],
             None,
         );
-        let environment_only = managed(
-            &[("KAURI_PLAID_CLIENT_ID", "client")],
-            Some(PlaidEnvironment::Sandbox),
-        );
+        let environment_only = managed(&[("KAURI_PLAID_CLIENT_ID", "client")], Some(PlaidEnvironment::Sandbox));
 
         assert!(!keys_only.get_settings().await.unwrap().configured);
         assert!(!environment_only.get_settings().await.unwrap().configured);
@@ -615,20 +548,14 @@ mod tests {
     async fn managed_mode_rejects_changes() {
         let service = managed(&[], Some(PlaidEnvironment::Sandbox));
 
-        assert!(service
-            .save_credentials(&input("client", "secret"))
-            .await
-            .is_err());
+        assert!(service.save_credentials(&input("client", "secret")).await.is_err());
         assert!(service.clear_credentials().await.is_err());
     }
 
     #[tokio::test]
     async fn keys_plaid_rejects_are_not_stored() {
         let Byok {
-            service,
-            api,
-            settings,
-            ..
+            service, api, settings, ..
         } = byok().await;
         api.rejects_keys.store(true, Ordering::SeqCst);
 

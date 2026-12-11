@@ -32,9 +32,7 @@ impl SqliteStore {
 
     #[cfg(test)]
     pub async fn open_in_memory() -> AppResult<Self> {
-        let options = SqliteConnectOptions::new()
-            .in_memory(true)
-            .foreign_keys(true);
+        let options = SqliteConnectOptions::new().in_memory(true).foreign_keys(true);
         let pool_options = SqlitePoolOptions::new()
             .max_connections(1)
             .min_connections(1)
@@ -43,10 +41,7 @@ impl SqliteStore {
         Self::connect(pool_options, options).await
     }
 
-    async fn connect(
-        pool_options: SqlitePoolOptions,
-        options: SqliteConnectOptions,
-    ) -> AppResult<Self> {
+    async fn connect(pool_options: SqlitePoolOptions, options: SqliteConnectOptions) -> AppResult<Self> {
         let pool = pool_options.connect_with(options).await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
         Ok(Self { pool })

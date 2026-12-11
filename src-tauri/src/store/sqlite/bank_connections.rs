@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 
 use super::{parsed, SqliteStore};
-use crate::store::{BankConnectionStore, NewLinkedAccount};
+use crate::store::{BankConnectionStore, BankLinkUpdate};
 use crate::{
-    AppError, AppResult, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus,
-    BankProvider, PlaidEnvironment,
+    AppError, AppResult, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider,
+    PlaidEnvironment,
 };
 
 macro_rules! connection_columns {
@@ -27,17 +27,9 @@ const LIST_CONNECTIONS_SQL: &str = concat!(
     " FROM bank_connections ORDER BY created_at, rowid"
 );
 
-const LIST_ACCOUNTS_SQL: &str = concat!(
-    "SELECT ",
-    account_columns!(),
-    " FROM bank_accounts ORDER BY rowid"
-);
+const LIST_ACCOUNTS_SQL: &str = concat!("SELECT ", account_columns!(), " FROM bank_accounts ORDER BY rowid");
 
-const GET_CONNECTION_SQL: &str = concat!(
-    "SELECT ",
-    connection_columns!(),
-    " FROM bank_connections WHERE id = ?1"
-);
+const GET_CONNECTION_SQL: &str = concat!("SELECT ", connection_columns!(), " FROM bank_connections WHERE id = ?1");
 
 const GET_ACCOUNTS_SQL: &str = concat!(
     "SELECT ",
@@ -89,9 +81,7 @@ fn provider(name: &str, plaid_environment: Option<&str>) -> AppResult<BankProvid
                 environment: parsed(environment, PlaidEnvironment::parse, "plaid_environment")?,
             })
         }
-        _ => Err(AppError::internal(format!(
-            "unknown provider value: {name}"
-        ))),
+        _ => Err(AppError::internal(format!("unknown provider value: {name}"))),
     }
 }
 
@@ -128,17 +118,7 @@ fn connection(row: ConnectionRow, accounts: Vec<BankAccount>) -> AppResult<BankC
 }
 
 fn account(row: AccountRow) -> AppResult<BankAccount> {
-    let (
-        id,
-        connection_id,
-        account_id,
-        external_id,
-        name,
-        official_name,
-        mask,
-        kind,
-        iso_currency_code,
-    ) = row;
+    let (id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code) = row;
 
     Ok(BankAccount {
         id,
@@ -237,29 +217,40 @@ impl BankConnectionStore for SqliteStore {
         Ok(())
     }
 
-    async fn link_new_accounts(&self, links: &[NewLinkedAccount]) -> AppResult<()> {
+    async fn update_bank_links(&self, update: &BankLinkUpdate) -> AppResult<()> {
         let mut transaction = self.pool.begin().await?;
 
-        for link in links {
+        for account in &update.new_accounts {
             sqlx::query("INSERT INTO accounts (id, name, account_type) VALUES (?1, ?2, ?3)")
-                .bind(&link.account.id)
-                .bind(&link.account.name)
-                .bind(link.account.account_type.as_str())
+                .bind(&account.id)
+                .bind(&account.name)
+                .bind(account.account_type.as_str())
                 .execute(&mut *transaction)
                 .await?;
+        }
 
-            let linked = sqlx::query(
-                "UPDATE bank_accounts SET account_id = ?1 WHERE id = ?2 AND account_id IS NULL",
-            )
-            .bind(&link.account.id)
-            .bind(&link.bank_account_id)
-            .execute(&mut *transaction)
-            .await?;
-            if linked.rows_affected() == 0 {
-                return Err(AppError::internal(format!(
-                    "bank account {} is missing or already linked",
-                    link.bank_account_id
-                )));
+        for rename in &update.renamed_accounts {
+            let renamed = sqlx::query("UPDATE accounts SET name = ?1 WHERE id = ?2")
+                .bind(&rename.name)
+                .bind(&rename.id)
+                .execute(&mut *transaction)
+                .await?;
+            if renamed.rows_affected() == 0 {
+                return Err(AppError::internal(format!("account {} is missing", rename.id)));
+            }
+        }
+
+        for links in &update.links {
+            let written = sqlx::query("UPDATE bank_accounts SET account_id = ?1 WHERE id = ?2 AND account_id IS ?3")
+                .bind(&links.account_id)
+                .bind(&links.bank_account_id)
+                .bind(&links.expected_account_id)
+                .execute(&mut *transaction)
+                .await?;
+            if written.rows_affected() == 0 {
+                return Err(AppError::new(
+                    "These accounts changed while you were editing them. Open Manage again and retry.",
+                ));
             }
         }
 
@@ -279,7 +270,7 @@ impl BankConnectionStore for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::AccountStore;
+    use crate::store::{AccountRename, AccountStore, BankAccountLinks};
     use crate::{Account, AccountLink, AccountType};
 
     fn bank_account(id: &str, connection_id: &str, kind: BankAccountKind) -> BankAccount {
@@ -316,31 +307,56 @@ mod tests {
         bank_connection(
             "bank-1",
             "item-1",
-            vec![bank_account(
-                "checking",
-                "bank-1",
-                BankAccountKind::Checking,
-            )],
+            vec![bank_account("checking", "bank-1", BankAccountKind::Checking)],
         )
     }
 
-    fn new_link(bank_account_id: &str, account_id: &str, name: &str) -> NewLinkedAccount {
-        NewLinkedAccount {
-            bank_account_id: bank_account_id.into(),
-            account: Account {
-                id: account_id.into(),
-                name: name.into(),
-                account_type: AccountType::Checking,
-                link: None,
-            },
+    fn checking_account(id: &str, name: &str) -> Account {
+        Account {
+            id: id.into(),
+            name: name.into(),
+            account_type: AccountType::Checking,
+            link: None,
         }
     }
 
+    fn linked(bank_account_id: &str, account_id: &str) -> BankAccountLinks {
+        BankAccountLinks {
+            bank_account_id: bank_account_id.into(),
+            expected_account_id: None,
+            account_id: Some(account_id.into()),
+        }
+    }
+
+    fn unlinked(bank_account_id: &str, expected: &str) -> BankAccountLinks {
+        BankAccountLinks {
+            bank_account_id: bank_account_id.into(),
+            expected_account_id: Some(expected.into()),
+            account_id: None,
+        }
+    }
+
+    fn link_new(bank_account_id: &str, account_id: &str, name: &str) -> BankLinkUpdate {
+        BankLinkUpdate {
+            new_accounts: vec![checking_account(account_id, name)],
+            links: vec![linked(bank_account_id, account_id)],
+            ..BankLinkUpdate::default()
+        }
+    }
+
+    fn two_account_bank() -> BankConnection {
+        bank_connection(
+            "bank-1",
+            "item-1",
+            vec![
+                bank_account("checking", "bank-1", BankAccountKind::Checking),
+                bank_account("card", "bank-1", BankAccountKind::CreditCard),
+            ],
+        )
+    }
+
     async fn count(store: &SqliteStore, sql: &'static str) -> i64 {
-        sqlx::query_scalar(sql)
-            .fetch_one(&store.pool)
-            .await
-            .unwrap()
+        sqlx::query_scalar(sql).fetch_one(&store.pool).await.unwrap()
     }
 
     const BANK_ACCOUNTS: &str = "SELECT COUNT(*) FROM bank_accounts";
@@ -366,10 +382,7 @@ mod tests {
         store.insert_bank_connection(&checking).await.unwrap();
         store.insert_bank_connection(&loans).await.unwrap();
 
-        assert_eq!(
-            store.list_bank_connections().await.unwrap(),
-            vec![checking, loans]
-        );
+        assert_eq!(store.list_bank_connections().await.unwrap(), vec![checking, loans]);
         assert_eq!(count(&store, KAURI_ACCOUNTS).await, 0);
     }
 
@@ -382,23 +395,16 @@ mod tests {
         let found = store.find_bank_connection("bank-1").await.unwrap();
 
         assert_eq!(found, Some(connection));
-        assert!(store
-            .find_bank_connection("missing")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(store.find_bank_connection("missing").await.unwrap().is_none());
     }
 
     #[tokio::test]
     async fn linking_creates_kauri_accounts_that_show_their_bank() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        store
-            .insert_bank_connection(&checking_bank())
-            .await
-            .unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
 
         store
-            .link_new_accounts(&[new_link("checking", "mine", "Checking")])
+            .update_bank_links(&link_new("checking", "mine", "Checking"))
             .await
             .unwrap();
 
@@ -417,30 +423,91 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn linking_an_account_twice_rolls_back_the_whole_batch() {
+    async fn linking_an_existing_account_updates_it() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        let connection = bank_connection(
-            "bank-1",
-            "item-1",
-            vec![
-                bank_account("checking", "bank-1", BankAccountKind::Checking),
-                bank_account("card", "bank-1", BankAccountKind::CreditCard),
-            ],
-        );
-        store.insert_bank_connection(&connection).await.unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
         store
-            .link_new_accounts(&[new_link("checking", "first", "Checking")])
+            .insert_account(&checking_account("mine", "My checking"))
             .await
             .unwrap();
 
-        let relinked = store
-            .link_new_accounts(&[
-                new_link("card", "card", "Card"),
-                new_link("checking", "second", "Checking again"),
-            ])
+        store
+            .update_bank_links(&BankLinkUpdate {
+                renamed_accounts: vec![AccountRename {
+                    id: "mine".into(),
+                    name: "Account checking".into(),
+                }],
+                links: vec![linked("checking", "mine")],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
+
+        let account = store.find_account("mine").await.unwrap().unwrap();
+        assert_eq!(account.name, "Account checking");
+        assert_eq!(account.account_type, AccountType::Checking);
+        assert_eq!(account.link.unwrap().connection_id, "bank-1");
+    }
+
+    #[tokio::test]
+    async fn unlinking_keeps_the_kauri_account() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
+        store
+            .update_bank_links(&link_new("checking", "mine", "Checking"))
+            .await
+            .unwrap();
+
+        store
+            .update_bank_links(&BankLinkUpdate {
+                links: vec![unlinked("checking", "mine")],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
+
+        let connection = store.find_bank_connection("bank-1").await.unwrap().unwrap();
+        assert_eq!(connection.accounts[0].account_id, None);
+        let kept = store.find_account("mine").await.unwrap().unwrap();
+        assert_eq!(kept.link, None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_rolls_back_the_whole_update() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        store.insert_bank_connection(&two_account_bank()).await.unwrap();
+        store
+            .update_bank_links(&link_new("checking", "first", "Checking"))
+            .await
+            .unwrap();
+
+        let linked_twice = store
+            .update_bank_links(&BankLinkUpdate {
+                new_accounts: vec![checking_account("card", "Card")],
+                links: vec![linked("card", "first")],
+                ..BankLinkUpdate::default()
+            })
+            .await;
+        let missing_account = store
+            .update_bank_links(&BankLinkUpdate {
+                renamed_accounts: vec![AccountRename {
+                    id: "missing".into(),
+                    name: "Card".into(),
+                }],
+                ..BankLinkUpdate::default()
+            })
+            .await;
+        let missing_bank_account = store
+            .update_bank_links(&BankLinkUpdate {
+                new_accounts: vec![checking_account("card", "Card")],
+                links: vec![linked("missing", "card")],
+                ..BankLinkUpdate::default()
+            })
             .await;
 
-        assert!(relinked.is_err());
+        assert!(linked_twice.is_err());
+        assert!(missing_account.is_err());
+        assert!(missing_bank_account.is_err());
         assert_eq!(count(&store, KAURI_ACCOUNTS).await, 1);
         let connection = store.find_bank_connection("bank-1").await.unwrap().unwrap();
         assert_eq!(connection.accounts[0].account_id.as_deref(), Some("first"));
@@ -448,14 +515,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deleting_a_connection_keeps_its_kauri_accounts() {
+    async fn a_link_that_changed_since_it_was_read_is_not_overwritten() {
         let store = SqliteStore::open_in_memory().await.unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
         store
-            .insert_bank_connection(&checking_bank())
+            .update_bank_links(&link_new("checking", "first", "Checking"))
             .await
             .unwrap();
+
+        let stale_link = store
+            .update_bank_links(&link_new("checking", "second", "Checking"))
+            .await
+            .unwrap_err();
+        let stale_unlink = store
+            .update_bank_links(&BankLinkUpdate {
+                links: vec![unlinked("checking", "other")],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap_err();
+
+        assert!(stale_link.message.contains("changed while you were editing"));
+        assert!(stale_unlink.message.contains("changed while you were editing"));
+        assert!(store.find_account("second").await.unwrap().is_none());
+        let connection = store.find_bank_connection("bank-1").await.unwrap().unwrap();
+        assert_eq!(connection.accounts[0].account_id.as_deref(), Some("first"));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_connection_keeps_its_kauri_accounts() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
         store
-            .link_new_accounts(&[new_link("checking", "mine", "Checking")])
+            .update_bank_links(&link_new("checking", "mine", "Checking"))
             .await
             .unwrap();
 
@@ -471,12 +563,9 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_kauri_account_keeps_its_bank_account_unlinked() {
         let store = SqliteStore::open_in_memory().await.unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
         store
-            .insert_bank_connection(&checking_bank())
-            .await
-            .unwrap();
-        store
-            .link_new_accounts(&[new_link("checking", "mine", "Checking")])
+            .update_bank_links(&link_new("checking", "mine", "Checking"))
             .await
             .unwrap();
 
@@ -511,10 +600,7 @@ mod tests {
         let connection = bank_connection(
             "bank-1",
             "item-1",
-            vec![
-                bank_account("checking", "bank-1", BankAccountKind::Checking),
-                duplicate,
-            ],
+            vec![bank_account("checking", "bank-1", BankAccountKind::Checking), duplicate],
         );
 
         assert!(store.insert_bank_connection(&connection).await.is_err());
