@@ -2414,6 +2414,7 @@ dependencies = [
  "apple-native-keyring-store",
  "async-trait",
  "chrono",
+ "futures-util",
  "keyring-core",
  "reqwest",
  "serde",

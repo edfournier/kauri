@@ -535,6 +535,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_errors_tell_paging_restarts_and_sign_in_apart() {
+        let mut errors = Vec::new();
+        for code in ["TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION", "ITEM_LOGIN_REQUIRED"] {
+            let server = respond(
+                "/transactions/sync",
+                json!({ "access_token": "access-sandbox-1", "count": 500 }),
+                ResponseTemplate::new(400).set_body_json(json!({
+                    "error_type": "ITEM_ERROR",
+                    "error_code": code,
+                    "error_message": "sync failed",
+                    "request_id": "req"
+                })),
+            )
+            .await;
+
+            let client = HttpPlaidClient::with_base_url(server.uri());
+            errors.push(
+                client
+                    .sync_transactions(&credentials(), &Secret::new("access-sandbox-1"), None)
+                    .await
+                    .unwrap_err(),
+            );
+        }
+
+        assert!(errors[0].is_sync_mutation() && !errors[0].is_login_required());
+        assert!(errors[1].is_login_required() && !errors[1].is_sync_mutation());
+    }
+
+    #[tokio::test]
     async fn removes_items() {
         let server = respond(
             "/item/remove",

@@ -28,8 +28,4 @@ export class TauriTransactionService implements TransactionService {
     updateTransactionCategory(transactionId: string, categoryId?: string) {
         return call(commands.updateTransactionCategory(transactionId, categoryId ?? null));
     }
-
-    sync() {
-        return call(commands.syncTransactions());
-    }
 }

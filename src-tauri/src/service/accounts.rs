@@ -181,6 +181,7 @@ mod tests {
                     mask: Some("0000".into()),
                     kind: BankAccountKind::Checking,
                     iso_currency_code: None,
+                    import_from: None,
                 }],
             })
             .await
@@ -198,7 +199,9 @@ mod tests {
                     bank_account_id: "bank-checking".into(),
                     expected_account_id: None,
                     account_id: Some("checking".into()),
+                    import_from: Some("2026-11-01".into()),
                 }],
+                clear_sync_cursor: None,
             })
             .await
             .unwrap();

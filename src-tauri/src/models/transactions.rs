@@ -81,10 +81,3 @@ pub struct TransactionQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncResult {
-    pub added: u32,
-    pub message: String,
-}

@@ -1,5 +1,6 @@
 use crate::{
-    Account, AppResult, BankAccountChanges, BankConnection, BankDisconnection, PlaidLinkSuccess, PlaidLinkToken,
+    Account, AppResult, BankAccountChanges, BankConnection, BankDisconnection, BankSyncResult, PlaidLinkSuccess,
+    PlaidLinkToken,
 };
 use tauri::State;
 
@@ -33,6 +34,12 @@ pub async fn update_bank_accounts(
     changes: BankAccountChanges,
 ) -> AppResult<Vec<Account>> {
     service.update_accounts(&connection_id, &changes).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_banks(service: State<'_, BankService>) -> AppResult<BankSyncResult> {
+    service.sync_banks().await
 }
 
 #[tauri::command]

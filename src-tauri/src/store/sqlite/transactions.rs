@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 
 use super::{parsed, SqliteStore};
-use crate::store::TransactionStore;
+use crate::store::{ImportedTransaction, MatchCandidate, TransactionStore};
 use crate::{
     AppResult, FinanceTransaction, TransactionDirection, TransactionQuery, TransactionSource, TransactionStatus,
 };
@@ -37,6 +37,26 @@ const LIST_YEAR_SQL: &str = concat!(
 );
 
 const GET_SQL: &str = concat!("SELECT ", columns!(), " FROM transactions t WHERE t.id = ?1");
+
+const LIST_IMPORTED_SQL: &str = "SELECT t.id, t.account_id, t.bank_account_id, t.external_id, t.date, t.description,
+            t.merchant, t.amount_cents, t.status, t.source, t.matched
+     FROM transactions t
+     JOIN bank_accounts b ON b.id = t.bank_account_id
+     WHERE b.connection_id = ?1";
+
+type ImportedRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    String,
+    String,
+    bool,
+);
 
 type TransactionRow = (
     String,
@@ -74,6 +94,35 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
     })
 }
 
+fn imported_transaction(row: ImportedRow) -> AppResult<ImportedTransaction> {
+    let (
+        id,
+        account_id,
+        bank_account_id,
+        external_id,
+        date,
+        description,
+        merchant,
+        amount_cents,
+        status,
+        source,
+        matched,
+    ) = row;
+    Ok(ImportedTransaction {
+        id,
+        account_id,
+        bank_account_id,
+        external_id,
+        date,
+        description,
+        merchant,
+        amount_cents,
+        status: parsed(&status, TransactionStatus::parse, "status")?,
+        source: parsed(&source, TransactionSource::parse, "source")?,
+        matched,
+    })
+}
+
 #[async_trait]
 impl TransactionStore for SqliteStore {
     async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>> {
@@ -102,6 +151,46 @@ impl TransactionStore for SqliteStore {
             .fetch_optional(&self.pool)
             .await?;
         row.map(transaction).transpose()
+    }
+
+    async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>> {
+        let rows = sqlx::query_as::<_, ImportedRow>(LIST_IMPORTED_SQL)
+            .bind(connection_id)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(imported_transaction).collect()
+    }
+
+    async fn newest_transaction_date(&self, account_id: &str, on_or_before: &str) -> AppResult<Option<String>> {
+        let date = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT max(date) FROM transactions WHERE account_id = ?1 AND date <= ?2",
+        )
+        .bind(account_id)
+        .bind(on_or_before)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(date)
+    }
+
+    async fn list_match_candidates(
+        &self,
+        account_id: &str,
+        bank_account_id: &str,
+        from: &str,
+    ) -> AppResult<Vec<MatchCandidate>> {
+        let rows = sqlx::query_as::<_, (String, String, i64)>(
+            "SELECT id, date, amount_cents FROM transactions
+             WHERE account_id = ?1 AND bank_account_id IS NOT ?2 AND date >= ?3",
+        )
+        .bind(account_id)
+        .bind(bank_account_id)
+        .bind(from)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, date, amount_cents)| MatchCandidate { id, date, amount_cents })
+            .collect())
     }
 
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {
@@ -291,5 +380,27 @@ mod tests {
         store.delete_category("groceries").await.unwrap();
         let listed = store.list_transactions(&query("2026-12", "")).await.unwrap();
         assert!(listed.iter().all(|transaction| transaction.category_id.is_none()));
+    }
+
+    #[tokio::test]
+    async fn finds_the_newest_transaction_date_of_an_account_up_to_a_day() {
+        let store = seeded_store().await;
+        store
+            .insert_account(&Account {
+                id: "empty".into(),
+                name: "Empty".into(),
+                account_type: AccountType::Cash,
+                link: None,
+            })
+            .await
+            .unwrap();
+
+        let newest = store.newest_transaction_date("wallet", "2026-12-31").await.unwrap();
+        let before_a_later_one = store.newest_transaction_date("wallet", "2026-12-05").await.unwrap();
+        let none = store.newest_transaction_date("empty", "2026-12-31").await.unwrap();
+
+        assert_eq!(newest.as_deref(), Some("2026-12-10"));
+        assert_eq!(before_a_later_one.as_deref(), Some("2026-12-03"));
+        assert_eq!(none, None);
     }
 }

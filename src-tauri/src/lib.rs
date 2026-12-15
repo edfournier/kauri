@@ -43,7 +43,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::list_transactions_for_year,
             commands::create_transaction,
             commands::update_transaction_category,
-            commands::sync_transactions,
             commands::get_plaid_settings,
             commands::save_plaid_credentials,
             commands::clear_plaid_credentials,
@@ -51,6 +50,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::create_plaid_link_token,
             commands::connect_plaid_bank,
             commands::update_bank_accounts,
+            commands::sync_banks,
             commands::disconnect_bank,
         ])
         .dangerously_cast_bigints_to_number()
@@ -90,6 +90,7 @@ pub fn run() {
             app.manage(BankService::new(
                 plaid_source,
                 plaid_api,
+                store.clone(),
                 store.clone(),
                 store.clone(),
                 secrets,

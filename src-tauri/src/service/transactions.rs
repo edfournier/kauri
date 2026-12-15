@@ -4,9 +4,7 @@ use uuid::Uuid;
 
 use super::dates::{validated_date, validated_month};
 use crate::error::{AppError, AppResult};
-use crate::models::{
-    FinanceTransaction, NewTransaction, SyncResult, TransactionQuery, TransactionSource, MAX_SAFE_CENTS,
-};
+use crate::models::{FinanceTransaction, NewTransaction, TransactionQuery, TransactionSource, MAX_SAFE_CENTS};
 use crate::store::{AccountStore, CategoryStore, TransactionStore};
 
 pub struct TransactionService {
@@ -94,13 +92,6 @@ impl TransactionService {
             Some(_) => Ok(()),
             None => Err(AppError::new("Category not found.")),
         }
-    }
-
-    pub async fn sync_transactions(&self) -> AppResult<SyncResult> {
-        Ok(SyncResult {
-            added: 0,
-            message: "No new transactions found".to_string(),
-        })
     }
 }
 
@@ -219,13 +210,6 @@ mod tests {
             .await
             .is_err());
         assert!(service.update_transaction_category("missing", None).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn sync_reports_no_new_transactions() {
-        let (_, service) = setup().await;
-
-        assert_eq!(service.sync_transactions().await.unwrap().added, 0);
     }
 
     #[tokio::test]
