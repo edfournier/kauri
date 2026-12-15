@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 
 use super::{parsed, SqliteStore};
-use crate::store::{BankConnectionStore, BankLinkUpdate};
+use crate::store::{BankConnectionStore, BankLinkUpdate, BankSyncUpdate, ImportedTransaction};
 use crate::{
     AppError, AppResult, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider,
     PlaidEnvironment,
@@ -17,7 +17,7 @@ macro_rules! connection_columns {
 
 macro_rules! account_columns {
     () => {
-        "id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code"
+        "id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code, import_from"
     };
 }
 
@@ -46,8 +46,30 @@ const INSERT_CONNECTION_SQL: &str = concat!(
 const INSERT_ACCOUNT_SQL: &str = concat!(
     "INSERT INTO bank_accounts (",
     account_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
 );
+
+const UPDATE_IMPORTED_SQL: &str = "UPDATE transactions
+     SET bank_account_id = ?1, external_id = ?2, date = ?3, description = ?4, merchant = ?5,
+         amount_cents = ?6, status = ?7, source = ?8
+     WHERE id = ?9 AND account_id = ?10";
+
+const UNLINK_SQL: &str =
+    "UPDATE transactions SET bank_account_id = NULL, external_id = NULL, matched = 0 WHERE id = ?1";
+
+const RELEASE_SQL: &str = "UPDATE transactions SET bank_account_id = NULL, external_id = NULL WHERE id = ?1";
+
+const LINK_SQL: &str = "UPDATE transactions
+     SET bank_account_id = ?1, external_id = ?2, matched = 1
+     WHERE id = ?3 AND account_id = ?4";
+
+const INSERT_IMPORTED_SQL: &str = "INSERT INTO transactions
+     (id, account_id, bank_account_id, external_id, date, description, merchant, amount_cents, status, source)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+
+const FINISH_SYNC_SQL: &str = "UPDATE bank_connections
+     SET sync_cursor = ?1, last_synced_at = ?2, status = ?3
+     WHERE id = ?4 AND sync_cursor IS ?5";
 
 type ConnectionRow = (
     String,
@@ -70,6 +92,7 @@ type AccountRow = (
     Option<String>,
     Option<String>,
     String,
+    Option<String>,
     Option<String>,
 );
 
@@ -118,7 +141,8 @@ fn connection(row: ConnectionRow, accounts: Vec<BankAccount>) -> AppResult<BankC
 }
 
 fn account(row: AccountRow) -> AppResult<BankAccount> {
-    let (id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code) = row;
+    let (id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code, import_from) =
+        row;
 
     Ok(BankAccount {
         id,
@@ -130,7 +154,23 @@ fn account(row: AccountRow) -> AppResult<BankAccount> {
         mask,
         kind: parsed(&kind, BankAccountKind::parse, "kind")?,
         iso_currency_code,
+        import_from,
     })
+}
+
+fn bind_imported<'q>(
+    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
+    imported: &'q ImportedTransaction,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    query
+        .bind(&imported.bank_account_id)
+        .bind(&imported.external_id)
+        .bind(&imported.date)
+        .bind(&imported.description)
+        .bind(&imported.merchant)
+        .bind(imported.amount_cents)
+        .bind(imported.status.as_str())
+        .bind(imported.source.as_str())
 }
 
 #[async_trait]
@@ -209,6 +249,7 @@ impl BankConnectionStore for SqliteStore {
                 .bind(&account.mask)
                 .bind(account.kind.as_str())
                 .bind(&account.iso_currency_code)
+                .bind(&account.import_from)
                 .execute(&mut *transaction)
                 .await?;
         }
@@ -241,12 +282,15 @@ impl BankConnectionStore for SqliteStore {
         }
 
         for links in &update.links {
-            let written = sqlx::query("UPDATE bank_accounts SET account_id = ?1 WHERE id = ?2 AND account_id IS ?3")
-                .bind(&links.account_id)
-                .bind(&links.bank_account_id)
-                .bind(&links.expected_account_id)
-                .execute(&mut *transaction)
-                .await?;
+            let written = sqlx::query(
+                "UPDATE bank_accounts SET account_id = ?1, import_from = ?2 WHERE id = ?3 AND account_id IS ?4",
+            )
+            .bind(&links.account_id)
+            .bind(&links.import_from)
+            .bind(&links.bank_account_id)
+            .bind(&links.expected_account_id)
+            .execute(&mut *transaction)
+            .await?;
             if written.rows_affected() == 0 {
                 return Err(AppError::new(
                     "These accounts changed while you were editing them. Open Manage again and retry.",
@@ -254,7 +298,93 @@ impl BankConnectionStore for SqliteStore {
             }
         }
 
+        if let Some(connection_id) = &update.clear_sync_cursor {
+            sqlx::query("UPDATE bank_connections SET sync_cursor = NULL WHERE id = ?1")
+                .bind(connection_id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+
         transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn find_sync_cursor(&self, connection_id: &str) -> AppResult<Option<String>> {
+        let cursor = sqlx::query_scalar::<_, Option<String>>("SELECT sync_cursor FROM bank_connections WHERE id = ?1")
+            .bind(connection_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(cursor.flatten())
+    }
+
+    async fn apply_bank_sync(&self, update: &BankSyncUpdate) -> AppResult<()> {
+        let mut transaction = self.pool.begin().await?;
+
+        for id in &update.deletes {
+            sqlx::query("DELETE FROM transactions WHERE id = ?1")
+                .bind(id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+
+        for id in &update.unlinks {
+            sqlx::query(UNLINK_SQL).bind(id).execute(&mut *transaction).await?;
+        }
+
+        for imported in update.updates.iter().chain(&update.links) {
+            sqlx::query(RELEASE_SQL)
+                .bind(&imported.id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+
+        for imported in &update.links {
+            sqlx::query(LINK_SQL)
+                .bind(&imported.bank_account_id)
+                .bind(&imported.external_id)
+                .bind(&imported.id)
+                .bind(&imported.account_id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+
+        for imported in &update.updates {
+            bind_imported(sqlx::query(UPDATE_IMPORTED_SQL), imported)
+                .bind(&imported.id)
+                .bind(&imported.account_id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+
+        for imported in &update.inserts {
+            let query = sqlx::query(INSERT_IMPORTED_SQL)
+                .bind(&imported.id)
+                .bind(&imported.account_id);
+            bind_imported(query, imported).execute(&mut *transaction).await?;
+        }
+
+        let finished = sqlx::query(FINISH_SYNC_SQL)
+            .bind(&update.cursor)
+            .bind(&update.synced_at)
+            .bind(update.status.as_str())
+            .bind(&update.connection_id)
+            .bind(&update.expected_cursor)
+            .execute(&mut *transaction)
+            .await?;
+        if finished.rows_affected() == 0 {
+            return Err(AppError::new("This bank changed while it was syncing. Sync again."));
+        }
+
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn set_bank_connection_status(&self, id: &str, status: BankConnectionStatus) -> AppResult<()> {
+        sqlx::query("UPDATE bank_connections SET status = ?1 WHERE id = ?2")
+            .bind(status.as_str())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -270,8 +400,8 @@ impl BankConnectionStore for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{AccountRename, AccountStore, BankAccountLinks};
-    use crate::{Account, AccountLink, AccountType};
+    use crate::store::{AccountRename, AccountStore, BankAccountLinks, TransactionStore};
+    use crate::{Account, AccountLink, AccountType, TransactionSource, TransactionStatus};
 
     fn bank_account(id: &str, connection_id: &str, kind: BankAccountKind) -> BankAccount {
         BankAccount {
@@ -284,6 +414,7 @@ mod tests {
             mask: Some("0000".into()),
             kind,
             iso_currency_code: Some("USD".into()),
+            import_from: None,
         }
     }
 
@@ -325,6 +456,7 @@ mod tests {
             bank_account_id: bank_account_id.into(),
             expected_account_id: None,
             account_id: Some(account_id.into()),
+            import_from: Some("2026-11-01".into()),
         }
     }
 
@@ -333,6 +465,7 @@ mod tests {
             bank_account_id: bank_account_id.into(),
             expected_account_id: Some(expected.into()),
             account_id: None,
+            import_from: None,
         }
     }
 
@@ -342,6 +475,14 @@ mod tests {
             links: vec![linked(bank_account_id, account_id)],
             ..BankLinkUpdate::default()
         }
+    }
+
+    fn card_bank(id: &str, external_id: &str) -> BankConnection {
+        bank_connection(
+            id,
+            external_id,
+            vec![bank_account(&format!("{id}-card"), id, BankAccountKind::CreditCard)],
+        )
     }
 
     fn two_account_bank() -> BankConnection {
@@ -606,5 +747,250 @@ mod tests {
         assert!(store.insert_bank_connection(&connection).await.is_err());
         assert!(store.list_bank_connections().await.unwrap().is_empty());
         assert_eq!(count(&store, BANK_ACCOUNTS).await, 0);
+    }
+
+    fn imported(id: &str, external_id: &str, status: TransactionStatus) -> ImportedTransaction {
+        ImportedTransaction {
+            id: id.into(),
+            account_id: "mine".into(),
+            bank_account_id: "checking".into(),
+            external_id: external_id.into(),
+            date: "2026-12-05".into(),
+            description: "Coffee".into(),
+            merchant: Some("Cafe".into()),
+            amount_cents: -450,
+            status,
+            source: TransactionSource::Plaid,
+            matched: false,
+        }
+    }
+
+    async fn imported_ids(store: &SqliteStore) -> Vec<(String, String)> {
+        store
+            .list_imported_transactions("bank-1")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|imported| (imported.external_id, imported.id))
+            .collect()
+    }
+
+    fn sync(expected_cursor: Option<&str>, cursor: &str) -> BankSyncUpdate {
+        BankSyncUpdate {
+            connection_id: "bank-1".into(),
+            expected_cursor: expected_cursor.map(String::from),
+            cursor: cursor.into(),
+            synced_at: "2026-12-06T12:00:00Z".into(),
+            status: BankConnectionStatus::Connected,
+            inserts: Vec::new(),
+            updates: Vec::new(),
+            links: Vec::new(),
+            unlinks: Vec::new(),
+            deletes: Vec::new(),
+        }
+    }
+
+    async fn linked_checking() -> SqliteStore {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        store.insert_bank_connection(&checking_bank()).await.unwrap();
+        store
+            .update_bank_links(&link_new("checking", "mine", "Checking"))
+            .await
+            .unwrap();
+        store
+    }
+
+    #[tokio::test]
+    async fn linking_sets_where_imports_start_and_unlinking_clears_it() {
+        let store = linked_checking().await;
+        let linked = store.find_bank_connection("bank-1").await.unwrap().unwrap();
+
+        store
+            .update_bank_links(&BankLinkUpdate {
+                links: vec![unlinked("checking", "mine")],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
+        let unlinked = store.find_bank_connection("bank-1").await.unwrap().unwrap();
+
+        assert_eq!(linked.accounts[0].import_from.as_deref(), Some("2026-11-01"));
+        assert_eq!(unlinked.accounts[0].import_from, None);
+    }
+
+    #[tokio::test]
+    async fn a_sync_writes_its_transactions_and_moves_the_cursor() {
+        let store = linked_checking().await;
+
+        let mut first = sync(None, "cursor-1");
+        first.inserts = vec![imported("t1", "pending-1", TransactionStatus::Pending)];
+        store.apply_bank_sync(&first).await.unwrap();
+
+        let inserted = store.find_transaction("t1").await.unwrap().unwrap();
+        let connection = store.find_bank_connection("bank-1").await.unwrap().unwrap();
+        assert_eq!(
+            imported_ids(&store).await,
+            [("pending-1".to_string(), "t1".to_string())]
+        );
+        assert_eq!(inserted.source, TransactionSource::Plaid);
+        assert_eq!(inserted.status, TransactionStatus::Pending);
+        assert_eq!(inserted.category_id, None);
+        assert_eq!(
+            store.find_sync_cursor("bank-1").await.unwrap().as_deref(),
+            Some("cursor-1")
+        );
+        assert_eq!(connection.last_synced_at.as_deref(), Some("2026-12-06T12:00:00Z"));
+
+        let mut second = sync(Some("cursor-1"), "cursor-2");
+        second.updates = vec![imported("t1", "posted-1", TransactionStatus::Posted)];
+        store.apply_bank_sync(&second).await.unwrap();
+
+        let updated = store.find_transaction("t1").await.unwrap().unwrap();
+        assert_eq!(updated.status, TransactionStatus::Posted);
+        assert_eq!(imported_ids(&store).await, [("posted-1".to_string(), "t1".to_string())]);
+
+        let mut third = sync(Some("cursor-2"), "cursor-3");
+        third.deletes = vec!["t1".into()];
+        store.apply_bank_sync(&third).await.unwrap();
+
+        assert!(store.find_transaction("t1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_sync_from_a_stale_cursor_writes_nothing() {
+        let store = linked_checking().await;
+        store.apply_bank_sync(&sync(None, "cursor-1")).await.unwrap();
+
+        let mut stale = sync(None, "cursor-2");
+        stale.inserts = vec![imported("t1", "external-1", TransactionStatus::Posted)];
+        let error = store.apply_bank_sync(&stale).await.unwrap_err();
+
+        assert!(error.message.contains("changed while it was syncing"));
+        assert!(store.find_transaction("t1").await.unwrap().is_none());
+        assert_eq!(
+            store.find_sync_cursor("bank-1").await.unwrap().as_deref(),
+            Some("cursor-1")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_successful_sync_marks_the_bank_connected() {
+        let store = linked_checking().await;
+        store
+            .set_bank_connection_status("bank-1", BankConnectionStatus::ReconnectRequired)
+            .await
+            .unwrap();
+        let needs_sign_in = store.find_bank_connection("bank-1").await.unwrap().unwrap().status;
+
+        store.apply_bank_sync(&sync(None, "cursor-1")).await.unwrap();
+        let synced = store.find_bank_connection("bank-1").await.unwrap().unwrap().status;
+
+        assert_eq!(needs_sign_in, BankConnectionStatus::ReconnectRequired);
+        assert_eq!(synced, BankConnectionStatus::Connected);
+    }
+
+    #[tokio::test]
+    async fn linking_can_restart_the_bank_sync() {
+        let store = linked_checking().await;
+        store.apply_bank_sync(&sync(None, "cursor-1")).await.unwrap();
+        store
+            .insert_bank_connection(&card_bank("bank-2", "item-2"))
+            .await
+            .unwrap();
+
+        store
+            .update_bank_links(&BankLinkUpdate {
+                new_accounts: vec![checking_account("card", "Card")],
+                links: vec![linked("bank-2-card", "card")],
+                clear_sync_cursor: Some("bank-1".into()),
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(store.find_sync_cursor("bank-1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn matched_rows_keep_their_details_and_source_and_can_be_unlinked() {
+        let store = linked_checking().await;
+        store
+            .insert_transaction(&crate::FinanceTransaction {
+                id: "typed".into(),
+                date: "2026-12-04".into(),
+                description: "Latte".into(),
+                merchant: None,
+                amount_cents: -450,
+                status: TransactionStatus::Posted,
+                category_id: None,
+                category_hint: None,
+                account_id: "mine".into(),
+                source: TransactionSource::Manual,
+            })
+            .await
+            .unwrap();
+
+        let mut first = sync(None, "cursor-1");
+        first.links = vec![imported("typed", "external-2", TransactionStatus::Pending)];
+        store.apply_bank_sync(&first).await.unwrap();
+
+        let typed = store.find_transaction("typed").await.unwrap().unwrap();
+        assert_eq!(
+            (typed.description.as_str(), typed.date.as_str()),
+            ("Latte", "2026-12-04")
+        );
+        assert_eq!(
+            (typed.status, typed.source),
+            (TransactionStatus::Posted, TransactionSource::Manual)
+        );
+        assert_eq!(
+            imported_ids(&store).await,
+            [("external-2".to_string(), "typed".to_string())]
+        );
+
+        let mut second = sync(Some("cursor-1"), "cursor-2");
+        second.unlinks = vec!["typed".into()];
+        store.apply_bank_sync(&second).await.unwrap();
+
+        assert!(imported_ids(&store).await.is_empty());
+        assert!(store.find_transaction("typed").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_bank_id_can_move_from_one_row_to_another_in_one_sync() {
+        let store = linked_checking().await;
+        store
+            .insert_transaction(&crate::FinanceTransaction {
+                id: "typed".into(),
+                date: "2026-12-04".into(),
+                description: "Latte".into(),
+                merchant: None,
+                amount_cents: -450,
+                status: TransactionStatus::Posted,
+                category_id: None,
+                category_hint: None,
+                account_id: "mine".into(),
+                source: TransactionSource::Manual,
+            })
+            .await
+            .unwrap();
+        let mut first = sync(None, "cursor-1");
+        first.inserts = vec![imported("t1", "pending-1", TransactionStatus::Pending)];
+        store.apply_bank_sync(&first).await.unwrap();
+
+        let mut second = sync(Some("cursor-1"), "cursor-2");
+        second.updates = vec![imported("t1", "posted-1", TransactionStatus::Posted)];
+        second.links = vec![imported("typed", "pending-1", TransactionStatus::Pending)];
+        store.apply_bank_sync(&second).await.unwrap();
+
+        let mut ids = imported_ids(&store).await;
+        ids.sort();
+        assert_eq!(
+            ids,
+            [
+                ("pending-1".to_string(), "typed".to_string()),
+                ("posted-1".to_string(), "t1".to_string())
+            ]
+        );
     }
 }

@@ -5,6 +5,7 @@ import type {
     BankAccountChanges,
     BankConnection,
     BankDisconnection,
+    BankSyncResult,
     BudgetCategory,
     BudgetCategoryUpdate,
     FinanceTransaction,
@@ -15,7 +16,6 @@ import type {
     PlaidLinkSuccess,
     PlaidLinkToken,
     PlaidSettings,
-    SyncResult,
 } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
 
@@ -39,7 +39,6 @@ export interface TransactionService {
     listTransactionsForYear(year: number): Promise<FinanceTransaction[]>;
     createTransaction(transaction: NewTransaction): Promise<FinanceTransaction>;
     updateTransactionCategory(transactionId: string, categoryId?: string): Promise<FinanceTransaction>;
-    sync(): Promise<SyncResult>;
 }
 
 export interface BudgetService {
@@ -62,6 +61,7 @@ export interface BankService {
     createLinkToken(): Promise<PlaidLinkToken>;
     connectPlaidBank(link: PlaidLinkSuccess): Promise<BankConnection>;
     updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]>;
+    syncBanks(): Promise<BankSyncResult>;
     disconnectBank(id: string): Promise<BankDisconnection>;
 }
 

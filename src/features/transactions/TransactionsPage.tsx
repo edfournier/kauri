@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Toast } from "../../components/ui/Toast";
+import type { Notice } from "../../domain/notices";
 import type { NewTransaction } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
+import { syncNotice } from "../../domain/banks";
+import { useBankMutations } from "../../hooks/use-banks";
 import { useAccounts } from "../../hooks/use-accounts";
 import { useCategories } from "../../hooks/use-categories";
 import { useTransactionMutations, useTransactions } from "../../hooks/use-transactions";
@@ -39,7 +42,7 @@ export function TransactionsPage() {
     const setCategoryId = useTransactionStore((state) => state.setCategoryId);
 
     const [dialogOpen, setDialogOpen] = useState(false);
-    const [toast, setToast] = useState("");
+    const [toast, setToast] = useState<Notice>();
 
     const filters: TransactionFilters = {
         month,
@@ -56,19 +59,20 @@ export function TransactionsPage() {
     const accounts = accountsQuery.data ?? [];
 
     const mutations = useTransactionMutations();
+    const { sync } = useBankMutations();
 
     function addTransaction(transaction: NewTransaction) {
         mutations.create.mutate(transaction, {
             onSuccess: () => {
                 setDialogOpen(false);
-                setToast("Transaction added");
+                setToast({ message: "Transaction added" });
             },
         });
     }
 
     function syncTransactions() {
-        mutations.sync.mutate(undefined, {
-            onSuccess: (result) => setToast(result.message),
+        sync.mutate(undefined, {
+            onSuccess: (result) => setToast(syncNotice(result)),
         });
     }
 
@@ -78,7 +82,7 @@ export function TransactionsPage() {
         accountsQuery.error ??
         mutations.create.error ??
         mutations.updateCategory.error ??
-        mutations.sync.error;
+        sync.error;
 
     return (
         <main className="min-h-screen w-full px-3 py-5 text-stone-900 sm:px-5 lg:px-6 lg:py-8">
@@ -90,10 +94,10 @@ export function TransactionsPage() {
                 <div className="flex flex-wrap gap-2">
                     <button
                         onClick={syncTransactions}
-                        disabled={mutations.sync.isPending}
+                        disabled={sync.isPending}
                         className="button-secondary disabled:opacity-50"
                     >
-                        {mutations.sync.isPending ? "Syncing…" : "↻ Sync"}
+                        {sync.isPending ? "Syncing…" : "↻ Sync"}
                     </button>
                     <button onClick={() => setDialogOpen(true)} className="button-primary">
                         + Add transaction
@@ -208,7 +212,7 @@ export function TransactionsPage() {
                     onSave={addTransaction}
                 />
             )}
-            {toast && <Toast message={toast} onClose={() => setToast("")} />}
+            {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}
         </main>
     );
 }

@@ -1,5 +1,5 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
-import type { FinanceTransaction, NewTransaction, SyncResult } from "../../gen/bindings";
+import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
 import { directionOf } from "../../domain/transactions";
 import { accounts } from "./accounts";
@@ -198,13 +198,5 @@ export class StubTransactionService implements TransactionService {
         const updated = { ...this.transactions[index], categoryId };
         this.transactions = this.transactions.map((transaction, i) => (i === index ? updated : transaction));
         return updated;
-    }
-
-    async sync(): Promise<SyncResult> {
-        await pause();
-        return {
-            added: 0,
-            message: "No new transactions found",
-        };
     }
 }

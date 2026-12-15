@@ -5,6 +5,7 @@ import type {
     BankAccountChanges,
     BankConnection,
     BankDisconnection,
+    BankSyncResult,
     PlaidLinkSuccess,
     PlaidLinkToken,
 } from "../../gen/bindings";
@@ -189,6 +190,11 @@ export class StubBankService implements BankService {
         }
         sortByName();
         return added.map(({ account }) => ({ ...account }));
+    }
+
+    async syncBanks(): Promise<BankSyncResult> {
+        await pause();
+        return { banks: this.connections.length, added: 0, updated: 0, matched: 0, removed: 0, failures: [] };
     }
 
     async disconnectBank(id: string): Promise<BankDisconnection> {

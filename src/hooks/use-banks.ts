@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountKeys } from "./use-accounts";
+import { budgetKeys } from "./use-budget";
+import { transactionKeys } from "./use-transactions";
 import { useServices } from "./use-services";
 import type { BankAccountChanges, PlaidLinkSuccess } from "../gen/bindings";
 
@@ -42,10 +44,20 @@ export function useBankMutations() {
         onSuccess: refreshBanks,
     });
 
+    const sync = useMutation({
+        mutationFn: () => banks.syncBanks(),
+        onSettled: () =>
+            Promise.all([
+                refreshBanks(),
+                queryClient.invalidateQueries({ queryKey: transactionKeys.all }),
+                queryClient.invalidateQueries({ queryKey: budgetKeys.all }),
+            ]),
+    });
+
     const disconnect = useMutation({
         mutationFn: (id: string) => banks.disconnectBank(id),
         onSuccess: refreshBanks,
     });
 
-    return { linkToken, connect, updateAccounts, disconnect };
+    return { linkToken, connect, updateAccounts, sync, disconnect };
 }

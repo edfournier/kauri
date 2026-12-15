@@ -1,3 +1,4 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -5,7 +6,8 @@ use async_trait::async_trait;
 
 use crate::clients::plaid::{
     LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidBalances, PlaidCredentials, PlaidError,
-    PlaidResult, PublicTokenExchange, TransactionsSyncPage,
+    PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
+    TransactionsUpdateStatus,
 };
 use crate::secrets::{KeyringSecretStore, Secret};
 
@@ -15,10 +17,85 @@ pub struct FakePlaidApi {
     pub verified_country_codes: Mutex<Vec<Vec<String>>>,
     pub link_requests: Mutex<Vec<(String, LinkTokenRequest)>>,
     pub exchanged_public_tokens: Mutex<Vec<String>>,
+    pub reuses_item: AtomicBool,
     pub accounts_fail: AtomicBool,
     pub removed_access_tokens: Mutex<Vec<String>>,
     pub remove_finds_no_item: AtomicBool,
     pub remove_unreachable: AtomicBool,
+    pub sync_pages: Mutex<HashMap<String, VecDeque<PlaidResult<TransactionsSyncPage>>>>,
+    pub sync_calls: Mutex<Vec<(String, Option<String>)>>,
+}
+
+impl FakePlaidApi {
+    pub fn queue_sync(&self, access_token: &str, page: PlaidResult<TransactionsSyncPage>) {
+        self.sync_pages
+            .lock()
+            .unwrap()
+            .entry(access_token.to_string())
+            .or_default()
+            .push_back(page);
+    }
+
+    pub fn sync_cursors(&self, access_token: &str) -> Vec<Option<String>> {
+        self.sync_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(token, _)| token == access_token)
+            .map(|(_, cursor)| cursor.clone())
+            .collect()
+    }
+}
+
+pub fn api_error(code: &str) -> PlaidError {
+    PlaidError::Api(PlaidApiError {
+        error_type: "ITEM_ERROR".into(),
+        error_code: code.into(),
+        error_message: code.to_lowercase(),
+        display_message: None,
+        request_id: None,
+    })
+}
+
+pub fn plaid_transaction(transaction_id: &str, account_id: &str, date: &str, amount_cents: i64) -> PlaidTransaction {
+    PlaidTransaction {
+        transaction_id: transaction_id.into(),
+        account_id: account_id.into(),
+        amount_cents,
+        iso_currency_code: Some("USD".into()),
+        unofficial_currency_code: None,
+        date: date.into(),
+        authorized_date: None,
+        name: format!("Purchase {transaction_id}"),
+        merchant_name: None,
+        pending: false,
+        pending_transaction_id: None,
+        payment_channel: None,
+        personal_finance_category: None,
+    }
+}
+
+pub fn sync_page(
+    added: Vec<PlaidTransaction>,
+    removed: &[(&str, &str)],
+    next_cursor: &str,
+    has_more: bool,
+) -> TransactionsSyncPage {
+    TransactionsSyncPage {
+        added,
+        modified: Vec::new(),
+        removed: removed
+            .iter()
+            .map(|(transaction_id, account_id)| RemovedTransaction {
+                transaction_id: transaction_id.to_string(),
+                account_id: account_id.to_string(),
+            })
+            .collect(),
+        next_cursor: next_cursor.into(),
+        has_more,
+        accounts: Vec::new(),
+        transactions_update_status: TransactionsUpdateStatus::HistoricalUpdateComplete,
+    }
 }
 
 pub fn keyring() -> Arc<KeyringSecretStore> {
@@ -82,14 +159,18 @@ impl PlaidApi for FakePlaidApi {
         _credentials: &PlaidCredentials,
         public_token: &str,
     ) -> PlaidResult<PublicTokenExchange> {
-        self.exchanged_public_tokens
-            .lock()
-            .unwrap()
-            .push(public_token.to_string());
+        let mut exchanged = self.exchanged_public_tokens.lock().unwrap();
+        exchanged.push(public_token.to_string());
 
+        let number = exchanged.len();
+        let item = if self.reuses_item.load(Ordering::SeqCst) {
+            1
+        } else {
+            number
+        };
         Ok(PublicTokenExchange {
-            access_token: Secret::new("access-sandbox-1"),
-            item_id: "item-1".into(),
+            access_token: Secret::new(format!("access-sandbox-{number}")),
+            item_id: format!("item-{item}"),
         })
     }
 
@@ -116,10 +197,22 @@ impl PlaidApi for FakePlaidApi {
     async fn sync_transactions(
         &self,
         _credentials: &PlaidCredentials,
-        _access_token: &Secret,
-        _cursor: Option<&str>,
+        access_token: &Secret,
+        cursor: Option<&str>,
     ) -> PlaidResult<TransactionsSyncPage> {
-        unreachable!("no service syncs transactions yet")
+        let access_token = access_token.expose().to_string();
+        self.sync_calls
+            .lock()
+            .unwrap()
+            .push((access_token.clone(), cursor.map(String::from)));
+
+        let queued = self
+            .sync_pages
+            .lock()
+            .unwrap()
+            .get_mut(&access_token)
+            .and_then(VecDeque::pop_front);
+        queued.unwrap_or_else(|| Ok(sync_page(Vec::new(), &[], cursor.unwrap_or("cursor-0"), false)))
     }
 
     async fn remove_item(&self, _credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<()> {

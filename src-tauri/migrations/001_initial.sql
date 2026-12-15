@@ -28,12 +28,17 @@ CREATE TABLE transactions (
     category_id TEXT REFERENCES categories (id) ON DELETE SET NULL,
     category_hint TEXT,
     account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-    source TEXT NOT NULL CHECK (source IN ('manual', 'plaid', 'demo'))
+    source TEXT NOT NULL CHECK (source IN ('manual', 'plaid', 'demo')),
+    bank_account_id TEXT REFERENCES bank_accounts (id) ON DELETE SET NULL,
+    external_id TEXT,
+    matched INTEGER NOT NULL DEFAULT 0 CHECK (matched IN (0, 1)),
+    UNIQUE (bank_account_id, external_id),
+    CHECK ((bank_account_id IS NULL) OR (external_id IS NOT NULL))
 );
 
 CREATE INDEX transactions_date_idx ON transactions (date);
 CREATE INDEX transactions_category_idx ON transactions (category_id);
-CREATE INDEX transactions_account_idx ON transactions (account_id);
+CREATE INDEX transactions_account_idx ON transactions (account_id, date);
 
 CREATE TABLE settings (
     key TEXT PRIMARY KEY NOT NULL,
@@ -65,5 +70,6 @@ CREATE TABLE bank_accounts (
     mask TEXT,
     kind TEXT NOT NULL CHECK (kind IN ('checking', 'savings', 'credit_card', 'loan', 'investment', 'other')),
     iso_currency_code TEXT,
+    import_from TEXT,
     UNIQUE (connection_id, external_id)
 );

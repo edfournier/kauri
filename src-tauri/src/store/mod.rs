@@ -6,7 +6,8 @@ use async_trait::async_trait;
 
 use crate::error::AppResult;
 use crate::models::{
-    Account, BankConnection, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan, TransactionQuery,
+    Account, BankConnection, BankConnectionStatus, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan,
+    TransactionQuery, TransactionSource, TransactionStatus,
 };
 
 #[async_trait]
@@ -25,6 +26,9 @@ pub trait BankConnectionStore: Send + Sync {
     async fn find_bank_connection(&self, id: &str) -> AppResult<Option<BankConnection>>;
     async fn insert_bank_connection(&self, connection: &BankConnection) -> AppResult<()>;
     async fn update_bank_links(&self, update: &BankLinkUpdate) -> AppResult<()>;
+    async fn find_sync_cursor(&self, connection_id: &str) -> AppResult<Option<String>>;
+    async fn apply_bank_sync(&self, update: &BankSyncUpdate) -> AppResult<()>;
+    async fn set_bank_connection_status(&self, id: &str, status: BankConnectionStatus) -> AppResult<()>;
     async fn delete_bank_connection(&self, id: &str) -> AppResult<bool>;
 }
 
@@ -33,6 +37,7 @@ pub struct BankLinkUpdate {
     pub new_accounts: Vec<Account>,
     pub renamed_accounts: Vec<AccountRename>,
     pub links: Vec<BankAccountLinks>,
+    pub clear_sync_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +51,43 @@ pub struct BankAccountLinks {
     pub bank_account_id: String,
     pub expected_account_id: Option<String>,
     pub account_id: Option<String>,
+    pub import_from: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BankSyncUpdate {
+    pub connection_id: String,
+    pub expected_cursor: Option<String>,
+    pub cursor: String,
+    pub synced_at: String,
+    pub status: BankConnectionStatus,
+    pub inserts: Vec<ImportedTransaction>,
+    pub updates: Vec<ImportedTransaction>,
+    pub links: Vec<ImportedTransaction>,
+    pub unlinks: Vec<String>,
+    pub deletes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchCandidate {
+    pub id: String,
+    pub date: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedTransaction {
+    pub id: String,
+    pub account_id: String,
+    pub bank_account_id: String,
+    pub external_id: String,
+    pub date: String,
+    pub description: String,
+    pub merchant: Option<String>,
+    pub amount_cents: i64,
+    pub status: TransactionStatus,
+    pub source: TransactionSource,
+    pub matched: bool,
 }
 
 #[async_trait]
@@ -69,6 +111,14 @@ pub trait TransactionStore: Send + Sync {
     async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>>;
     async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>>;
     async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>>;
+    async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>>;
+    async fn newest_transaction_date(&self, account_id: &str, on_or_before: &str) -> AppResult<Option<String>>;
+    async fn list_match_candidates(
+        &self,
+        account_id: &str,
+        bank_account_id: &str,
+        from: &str,
+    ) -> AppResult<Vec<MatchCandidate>>;
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()>;
     async fn set_transaction_category(
         &self,

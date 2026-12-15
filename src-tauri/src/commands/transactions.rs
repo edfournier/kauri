@@ -1,4 +1,4 @@
-use crate::{AppResult, FinanceTransaction, NewTransaction, SyncResult, TransactionQuery};
+use crate::{AppResult, FinanceTransaction, NewTransaction, TransactionQuery};
 use tauri::State;
 
 use crate::TransactionService;
@@ -40,10 +40,4 @@ pub async fn update_transaction_category(
     service
         .update_transaction_category(&transaction_id, category_id.as_deref())
         .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn sync_transactions(service: State<'_, TransactionService>) -> AppResult<SyncResult> {
-    service.sync_transactions().await
 }

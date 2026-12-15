@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Toast } from "../../components/ui/Toast";
+import type { Notice } from "../../domain/notices";
+import { counted } from "../../domain/text";
+import { syncNotice } from "../../domain/banks";
 import type { Account, AccountDetails, BankAccountChanges, BankConnection } from "../../gen/bindings";
 import { useAccountMutations, useAccounts } from "../../hooks/use-accounts";
 import { useBankConnections, useBankMutations } from "../../hooks/use-banks";
@@ -29,13 +32,14 @@ export function AccountsPage() {
     const connections = useBankConnections();
     const plaidSettings = usePlaidSettings();
     const mutations = useAccountMutations();
-    const { updateAccounts } = useBankMutations();
+    const { updateAccounts, sync } = useBankMutations();
 
     const [choosingMethod, setChoosingMethod] = useState(false);
     const [editing, setEditing] = useState<Editing>();
     const [picking, setPicking] = useState<Picking>();
     const [deleting, setDeleting] = useState<Account>();
-    const [toast, setToast] = useState("");
+    const [toast, setToast] = useState<Notice>();
+    const notify = (message: string) => setToast({ message });
 
     const connectBank = useConnectBank((connection) => setPicking({ connection, afterConnect: true }));
 
@@ -63,7 +67,7 @@ export function AccountsPage() {
     function save(details: AccountDetails) {
         const onSuccess = () => {
             closeDialog();
-            setToast(editing?.mode === "edit" ? "Account saved" : "Account added");
+            notify(editing?.mode === "edit" ? "Account saved" : "Account added");
         };
 
         if (editing?.mode === "edit") {
@@ -80,7 +84,7 @@ export function AccountsPage() {
 
     function skipPicking() {
         if (picking?.afterConnect) {
-            setToast(`Connected ${bankName(picking.connection)}`);
+            notify(`Connected ${bankName(picking.connection)}`);
         }
         closePicker();
     }
@@ -94,13 +98,23 @@ export function AccountsPage() {
             { connectionId: connection.id, changes },
             {
                 onSuccess: (added) => {
-                    const count = added.length === 1 ? "1 account" : `${added.length} accounts`;
-                    setToast(
+                    const count = counted(added.length, "account", "accounts");
+                    notify(
                         afterConnect
                             ? `Added ${count} from ${bankName(connection)}`
                             : `Saved accounts from ${bankName(connection)}`,
                     );
                     closePicker();
+                    if (added.length > 0) {
+                        sync.mutate(undefined, {
+                            onSuccess: (result) => setToast(syncNotice(result)),
+                            onError: (error) =>
+                                setToast({
+                                    message: `Couldn't sync: ${errorMessage(error) ?? "something went wrong"}`,
+                                    variant: "error",
+                                }),
+                        });
+                    }
                 },
             },
         );
@@ -113,7 +127,7 @@ export function AccountsPage() {
         mutations.remove.mutate(deleting.id, {
             onSuccess: () => {
                 setDeleting(undefined);
-                setToast("Account deleted");
+                notify("Account deleted");
             },
         });
     }
@@ -173,7 +187,7 @@ export function AccountsPage() {
                                 key={connection.id}
                                 connection={connection}
                                 onManage={() => setPicking({ connection, afterConnect: false })}
-                                onNotice={setToast}
+                                onNotice={notify}
                             >
                                 {bankAccounts.length ? (
                                     <AccountList accounts={bankAccounts} onEdit={editAccount} />
@@ -250,7 +264,7 @@ export function AccountsPage() {
                 </ConfirmDialog>
             )}
 
-            {toast && <Toast message={toast} onClose={() => setToast("")} />}
+            {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}
         </main>
     );
 }

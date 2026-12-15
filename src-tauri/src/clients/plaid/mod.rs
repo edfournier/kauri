@@ -44,7 +44,19 @@ pub type PlaidResult<T> = Result<T, PlaidError>;
 
 impl PlaidError {
     pub fn is_invalid_api_keys(&self) -> bool {
-        matches!(self, Self::Api(error) if error.error_code == "INVALID_API_KEYS")
+        self.has_code("INVALID_API_KEYS")
+    }
+
+    pub fn is_login_required(&self) -> bool {
+        self.has_code("ITEM_LOGIN_REQUIRED")
+    }
+
+    pub fn is_sync_mutation(&self) -> bool {
+        self.has_code("TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION")
+    }
+
+    fn has_code(&self, code: &str) -> bool {
+        matches!(self, Self::Api(error) if error.error_code == code)
     }
 
     pub fn is_item_gone(&self) -> bool {

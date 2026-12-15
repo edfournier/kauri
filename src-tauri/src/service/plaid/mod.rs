@@ -3,6 +3,7 @@ mod credentials;
 #[cfg(test)]
 pub(in crate::service) mod fake;
 mod settings;
+mod sync;
 
 pub(super) use banks::PlaidBanks;
 pub use credentials::PlaidCredentialSource;

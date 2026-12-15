@@ -82,12 +82,34 @@ pub struct BankAccount {
     pub kind: BankAccountKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iso_currency_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BankDisconnection {
     pub removed_from_provider: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BankSyncResult {
+    pub banks: u32,
+    pub added: u32,
+    pub updated: u32,
+    pub matched: u32,
+    pub removed: u32,
+    pub failures: Vec<BankSyncFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BankSyncFailure {
+    pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub institution_name: Option<String>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Type)]

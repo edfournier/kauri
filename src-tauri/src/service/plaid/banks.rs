@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use chrono::{SecondsFormat, Utc};
 use uuid::Uuid;
 
+use super::sync::{fetch_changes, SYNC_ATTEMPTS};
 use super::{country_codes, plaid_error, PlaidCredentialSource};
 use crate::clients::plaid::{LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentials, PlaidProduct};
 use crate::error::{AppError, AppResult};
@@ -11,6 +11,9 @@ use crate::models::{
     PlaidLinkSuccess, PlaidLinkToken,
 };
 use crate::secrets::{Secret, SecretKey, SecretStore};
+use crate::service::dates::now_timestamp;
+use crate::service::optional_text;
+use crate::service::sync::{BankChanges, BankSyncError};
 
 const LINK_CLIENT_NAME: &str = "Kauri";
 const LINK_LANGUAGE: &str = "en";
@@ -29,8 +32,11 @@ pub(in crate::service) struct PlaidBanks {
     tokens: Arc<dyn SecretStore>,
 }
 
-fn optional_text(value: Option<&str>) -> Option<String> {
-    value.map(str::trim).filter(|value| !value.is_empty()).map(String::from)
+fn missing_keys_message(environment: PlaidEnvironment) -> &'static str {
+    match environment {
+        PlaidEnvironment::Sandbox => "Add your Plaid Sandbox keys in Settings to sync this bank.",
+        PlaidEnvironment::Production => "Add your Plaid Production keys in Settings to sync this bank.",
+    }
 }
 
 fn account_kind(account: &PlaidAccount) -> BankAccountKind {
@@ -55,6 +61,7 @@ fn bank_account(connection_id: &str, account: PlaidAccount) -> BankAccount {
         official_name: account.official_name,
         mask: account.mask,
         iso_currency_code: account.balances.iso_currency_code,
+        import_from: None,
     }
 }
 
@@ -146,7 +153,7 @@ impl PlaidBanks {
             institution_id: optional_text(link.institution_id.as_deref()),
             institution_name: optional_text(link.institution_name.as_deref()),
             status: BankConnectionStatus::Connected,
-            created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            created_at: now_timestamp(),
             last_synced_at: None,
             accounts: accounts
                 .into_iter()
@@ -186,16 +193,41 @@ impl PlaidBanks {
         Ok(removed)
     }
 
+    pub(in crate::service) async fn sync(
+        &self,
+        connection_id: &str,
+        environment: PlaidEnvironment,
+        cursor: Option<&str>,
+    ) -> Result<BankChanges, BankSyncError> {
+        let credentials = self
+            .source
+            .credentials_for(environment)
+            .await?
+            .ok_or_else(|| AppError::new(missing_keys_message(environment)))?;
+
+        let token_key = SecretKey::plaid_access_token(connection_id);
+        let Some(access_token) = self.tokens.get(&token_key).await? else {
+            return Err(AppError::new("Kauri lost this bank's sign-in. Disconnect it and connect it again.").into());
+        };
+
+        let mut attempt = 1;
+        loop {
+            match fetch_changes(self.api.as_ref(), &credentials, &access_token, cursor).await {
+                Ok(changes) => return Ok(changes),
+                Err(error) if error.is_sync_mutation() && attempt < SYNC_ATTEMPTS => attempt += 1,
+                Err(error) if error.is_login_required() => return Err(BankSyncError::SignInNeeded),
+                Err(error) => return Err(plaid_error(error).into()),
+            }
+        }
+    }
+
     async fn remove_item(&self, environment: PlaidEnvironment, token_key: &SecretKey) -> AppResult<bool> {
-        let credentials = self.source.credentials().await?;
+        let credentials = self.source.credentials_for(environment).await?;
         let access_token = self.tokens.get(token_key).await?;
 
         let (Some(credentials), Some(access_token)) = (credentials, access_token) else {
             return Ok(false);
         };
-        if credentials.environment != environment {
-            return Ok(false);
-        }
 
         match self.api.remove_item(&credentials, &access_token).await {
             Ok(()) => Ok(true),

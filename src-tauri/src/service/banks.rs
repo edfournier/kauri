@@ -1,21 +1,32 @@
 use std::sync::Arc;
 
+use futures_util::future::join_all;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
+use super::dates::{days_before, now_timestamp, today};
 use super::plaid::{PlaidBanks, PlaidCredentialSource};
+use super::sync::{load_snapshot, plan_sync, BankSyncError, SyncCounts};
 use crate::clients::plaid::PlaidApi;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankDisconnection,
-    BankProvider, PlaidLinkSuccess, PlaidLinkToken,
+    Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankConnectionStatus,
+    BankDisconnection, BankProvider, BankSyncFailure, BankSyncResult, PlaidLinkSuccess, PlaidLinkToken,
 };
 use crate::secrets::SecretStore;
-use crate::store::{AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate};
+use crate::store::{
+    AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, TransactionStore,
+};
+
+const NEW_LINK_HISTORY_DAYS: u64 = 90;
+const LINK_OVERLAP_DAYS: u64 = 7;
 
 pub struct BankService {
     plaid: PlaidBanks,
     connections: Arc<dyn BankConnectionStore>,
     accounts: Arc<dyn AccountStore>,
+    transactions: Arc<dyn TransactionStore>,
+    changes: Mutex<()>,
 }
 
 fn bank_account_name(name: &str) -> String {
@@ -43,12 +54,15 @@ impl BankService {
         api: Arc<dyn PlaidApi>,
         connections: Arc<dyn BankConnectionStore>,
         accounts: Arc<dyn AccountStore>,
+        transactions: Arc<dyn TransactionStore>,
         tokens: Arc<dyn SecretStore>,
     ) -> Self {
         Self {
             plaid: PlaidBanks::new(source, api, tokens),
             connections,
             accounts,
+            transactions,
+            changes: Mutex::new(()),
         }
     }
 
@@ -72,6 +86,8 @@ impl BankService {
     }
 
     pub async fn update_accounts(&self, connection_id: &str, changes: &BankAccountChanges) -> AppResult<Vec<Account>> {
+        let _changing = self.changes.lock().await;
+
         let Some(connection) = self.connections.find_bank_connection(connection_id).await? else {
             return Err(AppError::new("That bank is no longer connected."));
         };
@@ -108,8 +124,12 @@ impl BankService {
                 bank_account_id: bank_account.id.clone(),
                 expected_account_id: bank_account.account_id.clone(),
                 account_id: None,
+                import_from: None,
             });
         }
+
+        let today = today();
+        let new_link_start = days_before(&today, NEW_LINK_HISTORY_DAYS)?;
 
         let mut added_ids: Vec<String> = Vec::new();
         for choice in &changes.add {
@@ -127,7 +147,7 @@ impl BankService {
             }
 
             let name = bank_account_name(&bank_account.name);
-            let account_id = match &choice.target {
+            let (account_id, import_from) = match &choice.target {
                 BankAccountTarget::New(details) => {
                     let account = Account {
                         id: Uuid::new_v4().to_string(),
@@ -137,7 +157,7 @@ impl BankService {
                     };
                     let id = account.id.clone();
                     update.new_accounts.push(account);
-                    id
+                    (id, new_link_start.clone())
                 }
                 BankAccountTarget::Existing(details) => {
                     let Some(existing) = self.accounts.find_account(&details.account_id).await? else {
@@ -149,12 +169,15 @@ impl BankService {
                             existing.name
                         )));
                     }
-                    let id = existing.id.clone();
+                    let import_from = match self.transactions.newest_transaction_date(&existing.id, &today).await? {
+                        Some(newest) => days_before(&newest, LINK_OVERLAP_DAYS)?,
+                        None => new_link_start.clone(),
+                    };
                     update.renamed_accounts.push(AccountRename {
                         id: existing.id.clone(),
                         name,
                     });
-                    id
+                    (existing.id, import_from)
                 }
             };
 
@@ -163,9 +186,13 @@ impl BankService {
                 bank_account_id: bank_account.id.clone(),
                 expected_account_id: None,
                 account_id: Some(account_id),
+                import_from: Some(import_from),
             });
         }
 
+        if !changes.add.is_empty() {
+            update.clear_sync_cursor = Some(connection.id.clone());
+        }
         self.connections.update_bank_links(&update).await?;
 
         let mut added = Vec::with_capacity(added_ids.len());
@@ -177,7 +204,62 @@ impl BankService {
         Ok(added)
     }
 
+    pub async fn sync_banks(&self) -> AppResult<BankSyncResult> {
+        let _changing = self.changes.lock().await;
+
+        let connections = self.connections.list_bank_connections().await?;
+        let synced = join_all(connections.iter().map(|connection| self.sync_bank(connection))).await;
+
+        let mut result = BankSyncResult {
+            banks: connections.len() as u32,
+            ..BankSyncResult::default()
+        };
+        for (connection, synced) in connections.iter().zip(synced) {
+            match synced {
+                Ok(counts) => {
+                    result.added += counts.added;
+                    result.updated += counts.updated;
+                    result.matched += counts.matched;
+                    result.removed += counts.removed;
+                }
+                Err(error) => result.failures.push(BankSyncFailure {
+                    connection_id: connection.id.clone(),
+                    institution_name: connection.institution_name.clone(),
+                    message: error.message,
+                }),
+            }
+        }
+        Ok(result)
+    }
+
+    async fn sync_bank(&self, connection: &BankConnection) -> AppResult<SyncCounts> {
+        let cursor = self.connections.find_sync_cursor(&connection.id).await?;
+
+        let fetched = match connection.provider {
+            BankProvider::Plaid { environment } => {
+                self.plaid.sync(&connection.id, environment, cursor.as_deref()).await
+            }
+        };
+        let changes = match fetched {
+            Ok(changes) => changes,
+            Err(BankSyncError::SignInNeeded) => {
+                self.connections
+                    .set_bank_connection_status(&connection.id, BankConnectionStatus::ReconnectRequired)
+                    .await?;
+                return Err(AppError::new("The bank needs you to sign in again."));
+            }
+            Err(BankSyncError::Failed(error)) => return Err(error),
+        };
+
+        let snapshot = load_snapshot(connection, self.transactions.as_ref()).await?;
+        let planned = plan_sync(connection, &snapshot, changes, cursor, now_timestamp())?;
+        self.connections.apply_bank_sync(&planned.update).await?;
+        Ok(planned.counts)
+    }
+
     pub async fn disconnect_bank(&self, id: &str) -> AppResult<BankDisconnection> {
+        let _changing = self.changes.lock().await;
+
         let Some(connection) = self.connections.find_bank_connection(id).await? else {
             return Err(AppError::new("That bank is no longer connected."));
         };
@@ -204,7 +286,8 @@ mod tests {
     };
     use crate::secrets::KeyringSecretStore;
     use crate::secrets::SecretKey;
-    use crate::service::plaid::fake::{keyring, FakePlaidApi};
+    use crate::service::dates::days_after;
+    use crate::service::plaid::fake::{api_error, keyring, plaid_transaction, sync_page, FakePlaidApi};
     use crate::service::PlaidSettingsService;
     use crate::store::{AccountStore, SqliteStore, TransactionStore};
 
@@ -226,6 +309,7 @@ mod tests {
             service: BankService::new(
                 source.clone(),
                 api.clone(),
+                store.clone(),
                 store.clone(),
                 store.clone(),
                 secrets.clone(),
@@ -737,6 +821,7 @@ mod tests {
             ..
         } = configured().await;
         let first = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        api.reuses_item.store(true, Ordering::SeqCst);
 
         let duplicate = service.connect_plaid_bank(&link("public-sandbox-2")).await;
 
@@ -747,7 +832,7 @@ mod tests {
             .unwrap()
             .is_some());
         assert_eq!(store.list_bank_connections().await.unwrap(), [first]);
-        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
+        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-2"]);
     }
 
     #[tokio::test]
@@ -871,5 +956,316 @@ mod tests {
         assert!(!result.removed_from_provider);
         assert!(api.removed_access_tokens.lock().unwrap().is_empty());
         assert!(store.list_bank_connections().await.unwrap().is_empty());
+    }
+
+    fn recent_date() -> String {
+        days_before(&today(), 2).unwrap()
+    }
+
+    async fn synced_checking() -> (Banks, BankConnection, String) {
+        let (banks, connection) = connected().await;
+        let added = banks
+            .service
+            .add_accounts(&connection.id, &[new_account(&connection.accounts[0])])
+            .await
+            .unwrap();
+        (banks, connection, added[0].id.clone())
+    }
+
+    async fn account_transactions(store: &SqliteStore, account_id: &str) -> Vec<FinanceTransaction> {
+        let year = today()[..4].parse().unwrap();
+        let mut transactions = store.list_transactions_for_year(year).await.unwrap();
+        transactions.extend(store.list_transactions_for_year(year - 1).await.unwrap());
+        transactions.retain(|transaction| transaction.account_id == account_id);
+        transactions
+    }
+
+    fn manual_transaction(id: &str, account_id: &str, date: &str) -> FinanceTransaction {
+        FinanceTransaction {
+            id: id.into(),
+            date: date.into(),
+            description: "Groceries".into(),
+            merchant: None,
+            amount_cents: -2_000,
+            status: TransactionStatus::Posted,
+            category_id: None,
+            category_hint: None,
+            account_id: account_id.into(),
+            source: TransactionSource::Manual,
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_accounts_import_90_days_and_others_start_a_week_before_their_newest_past_transaction() {
+        let (Banks { service, store, .. }, connection) = connected().await;
+        let next_month = days_after(&today(), 30).unwrap();
+        manual_account(&store, "history").await;
+        manual_account(&store, "future-only").await;
+        for transaction in [
+            manual_transaction("old", "history", "2025-06-01"),
+            manual_transaction("newest", "history", "2025-07-15"),
+            manual_transaction("planned", "history", &next_month),
+            manual_transaction("bill", "future-only", &next_month),
+        ] {
+            store.insert_transaction(&transaction).await.unwrap();
+        }
+
+        service
+            .add_accounts(
+                &connection.id,
+                &[
+                    new_account(&connection.accounts[0]),
+                    existing_account(&connection.accounts[1], "history"),
+                    existing_account(&connection.accounts[2], "future-only"),
+                ],
+            )
+            .await
+            .unwrap();
+
+        let saved = service.list_connections().await.unwrap().remove(0);
+        let ninety_days_ago = days_before(&today(), 90).unwrap();
+        let import_from: Vec<_> = saved
+            .accounts
+            .iter()
+            .take(3)
+            .map(|account| account.import_from.as_deref())
+            .collect();
+        assert_eq!(
+            import_from,
+            [
+                Some(ninety_days_ago.as_str()),
+                Some("2025-07-08"),
+                Some(ninety_days_ago.as_str())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn linking_an_account_later_starts_the_bank_sync_over() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            connection,
+            checking_id,
+        ) = synced_checking().await;
+        let date = recent_date();
+        let page = || {
+            Ok(sync_page(
+                vec![
+                    plaid_transaction("t1", "checking", &date, 450),
+                    plaid_transaction("t2", "card", &date, 900),
+                ],
+                &[],
+                "cursor-1",
+                false,
+            ))
+        };
+        api.queue_sync("access-sandbox-1", page());
+        service.sync_banks().await.unwrap();
+
+        let added = service
+            .add_accounts(&connection.id, &[new_account(&connection.accounts[1])])
+            .await
+            .unwrap();
+        api.queue_sync("access-sandbox-1", page());
+        let backfill = service.sync_banks().await.unwrap();
+
+        assert_eq!(api.sync_cursors("access-sandbox-1"), [None, None]);
+        assert_eq!((backfill.added, backfill.updated), (1, 0));
+        assert_eq!(account_transactions(&store, &checking_id).await.len(), 1);
+        assert_eq!(account_transactions(&store, &added[0].id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn unlinking_alone_keeps_the_cursor() {
+        let (Banks { service, api, .. }, connection, _) = synced_checking().await;
+        api.queue_sync("access-sandbox-1", Ok(sync_page(Vec::new(), &[], "cursor-1", false)));
+        service.sync_banks().await.unwrap();
+
+        service
+            .unlink_accounts(&connection.id, &[&connection.accounts[0].id])
+            .await
+            .unwrap();
+        service.sync_banks().await.unwrap();
+
+        assert_eq!(api.sync_cursors("access-sandbox-1"), [None, Some("cursor-1".into())]);
+    }
+
+    #[tokio::test]
+    async fn syncing_pages_through_changes_into_linked_accounts_and_keeps_the_cursor() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            _,
+            account_id,
+        ) = synced_checking().await;
+        let date = recent_date();
+        api.queue_sync(
+            "access-sandbox-1",
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &date, 450)],
+                &[],
+                "cursor-1",
+                true,
+            )),
+        );
+        api.queue_sync(
+            "access-sandbox-1",
+            Ok(sync_page(
+                vec![
+                    plaid_transaction("t2", "checking", &date, -1_000),
+                    plaid_transaction("t3", "card", &date, 900),
+                ],
+                &[],
+                "cursor-2",
+                false,
+            )),
+        );
+
+        let first = service.sync_banks().await.unwrap();
+        let second = service.sync_banks().await.unwrap();
+
+        assert_eq!(
+            first,
+            BankSyncResult {
+                banks: 1,
+                added: 2,
+                ..BankSyncResult::default()
+            }
+        );
+        assert_eq!(second.added, 0);
+        assert_eq!(
+            api.sync_cursors("access-sandbox-1"),
+            [None, Some("cursor-1".into()), Some("cursor-2".into())]
+        );
+
+        let mut amounts: Vec<_> = account_transactions(&store, &account_id)
+            .await
+            .iter()
+            .map(|transaction| transaction.amount_cents)
+            .collect();
+        amounts.sort();
+        assert_eq!(amounts, [-450, 1_000]);
+
+        let synced = service.list_connections().await.unwrap().remove(0);
+        assert!(synced.last_synced_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn changes_during_paging_restart_the_sync_from_the_saved_cursor() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            _,
+            account_id,
+        ) = synced_checking().await;
+        let date = recent_date();
+        let token = "access-sandbox-1";
+        api.queue_sync(
+            token,
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &date, 450)],
+                &[],
+                "cursor-1",
+                true,
+            )),
+        );
+        api.queue_sync(token, Err(api_error("TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION")));
+        api.queue_sync(
+            token,
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &date, 450)],
+                &[],
+                "cursor-2",
+                false,
+            )),
+        );
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert_eq!(result.added, 1);
+        assert!(result.failures.is_empty());
+        assert_eq!(api.sync_cursors(token), [None, Some("cursor-1".into()), None]);
+        assert_eq!(account_transactions(&store, &account_id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_bank_that_needs_sign_in_is_marked_and_the_others_still_sync() {
+        let (Banks { service, api, .. }, first, _) = synced_checking().await;
+        let second = service.connect_plaid_bank(&link("public-sandbox-2")).await.unwrap();
+        service
+            .add_accounts(&second.id, &[new_account(&second.accounts[0])])
+            .await
+            .unwrap();
+        api.queue_sync("access-sandbox-1", Err(api_error("ITEM_LOGIN_REQUIRED")));
+        api.queue_sync(
+            "access-sandbox-2",
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &recent_date(), 450)],
+                &[],
+                "cursor-1",
+                false,
+            )),
+        );
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert_eq!(result.banks, 2);
+        assert_eq!(result.added, 1);
+        assert_eq!(result.failures.len(), 1);
+        assert_eq!(result.failures[0].connection_id, first.id);
+        assert_eq!(
+            result.failures[0].institution_name.as_deref(),
+            Some("First Platypus Bank")
+        );
+        assert!(result.failures[0].message.contains("sign in again"));
+
+        let statuses: Vec<_> = service
+            .list_connections()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|connection| (connection.id, connection.status))
+            .collect();
+        assert!(statuses.contains(&(first.id.clone(), BankConnectionStatus::ReconnectRequired)));
+        assert!(statuses.contains(&(second.id.clone(), BankConnectionStatus::Connected)));
+    }
+
+    #[tokio::test]
+    async fn a_failed_sync_keeps_the_cursor_and_reports_the_bank() {
+        let (Banks { service, api, .. }, _, _) = synced_checking().await;
+        api.queue_sync(
+            "access-sandbox-1",
+            Err(crate::clients::plaid::PlaidError::Transport("timed out".into())),
+        );
+
+        let failed = service.sync_banks().await.unwrap();
+        service.sync_banks().await.unwrap();
+
+        assert!(failed.failures[0].message.contains("Couldn't reach Plaid"));
+        assert_eq!(api.sync_cursors("access-sandbox-1"), [None, None]);
+    }
+
+    #[tokio::test]
+    async fn syncing_needs_keys_for_the_bank_environment() {
+        let (Banks { service, keys, api, .. }, _, _) = synced_checking().await;
+        keys.clear_credentials().await.unwrap();
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert!(result.failures[0].message.contains("Plaid Sandbox keys"));
+        assert!(api.sync_cursors("access-sandbox-1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn syncing_without_banks_does_nothing() {
+        let banks = configured().await;
+
+        let result = banks.service.sync_banks().await.unwrap();
+
+        assert_eq!(result, BankSyncResult::default());
     }
 }

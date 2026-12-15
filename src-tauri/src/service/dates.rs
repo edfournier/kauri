@@ -1,19 +1,14 @@
+use chrono::{Days, Local, NaiveDate, SecondsFormat, Utc};
+
 use crate::error::{AppError, AppResult};
+
+const DATE_FORMAT: &str = "%Y-%m-%d";
 
 fn digits(text: &str) -> Option<u32> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     text.parse().ok()
-}
-
-fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
 }
 
 fn parse_month(month: &str) -> Option<(u32, u32)> {
@@ -27,13 +22,8 @@ fn parse_month(month: &str) -> Option<(u32, u32)> {
 }
 
 fn is_date(date: &str) -> Option<()> {
-    if date.len() != 10 || date.as_bytes()[7] != b'-' {
-        return None;
-    }
-
-    let (year, month) = parse_month(date.get(..7)?)?;
-    let day = digits(date.get(8..)?)?;
-    (1..=days_in_month(year, month)).contains(&day).then_some(())
+    let parsed = NaiveDate::parse_from_str(date, DATE_FORMAT).ok()?;
+    (parsed.format(DATE_FORMAT).to_string() == date).then_some(())
 }
 
 pub(super) fn validated_month(month: &str) -> AppResult<&str> {
@@ -46,6 +36,37 @@ pub(super) fn validated_date(date: &str) -> AppResult<&str> {
     is_date(date)
         .map(|_| date)
         .ok_or_else(|| AppError::new("Enter a valid date."))
+}
+
+pub(super) fn now_timestamp() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub(super) fn today() -> String {
+    Local::now().date_naive().format(DATE_FORMAT).to_string()
+}
+
+fn parse_date(date: &str) -> AppResult<NaiveDate> {
+    NaiveDate::parse_from_str(date, DATE_FORMAT).map_err(|_| AppError::internal(format!("invalid date {date:?}")))
+}
+
+fn format_date(date: Option<NaiveDate>) -> AppResult<String> {
+    date.map(|date| date.format(DATE_FORMAT).to_string())
+        .ok_or_else(|| AppError::internal("date out of range"))
+}
+
+pub(super) fn days_before(date: &str, days: u64) -> AppResult<String> {
+    format_date(parse_date(date)?.checked_sub_days(Days::new(days)))
+}
+
+#[cfg(test)]
+pub(super) fn days_after(date: &str, days: u64) -> AppResult<String> {
+    format_date(parse_date(date)?.checked_add_days(Days::new(days)))
+}
+
+pub(super) fn days_apart(first: &str, second: &str) -> AppResult<u64> {
+    let days = (parse_date(first)? - parse_date(second)?).num_days();
+    Ok(days.unsigned_abs())
 }
 
 #[cfg(test)]
@@ -96,8 +117,33 @@ mod tests {
             "2026-12",
             "2026-12-0x",
             "２０２６-12-01",
+            "02026-1-15",
+            "20261-1-1",
+            "+2026-1-01",
+            " 2026-1-01",
         ] {
             assert!(validated_date(date).is_err(), "{date}");
         }
+    }
+
+    #[test]
+    fn counts_days_back_across_months_and_years() {
+        assert_eq!(days_before("2026-12-13", 30).unwrap(), "2026-11-13");
+        assert_eq!(days_before("2026-01-10", 30).unwrap(), "2025-12-11");
+        assert_eq!(days_before("2024-03-01", 1).unwrap(), "2024-02-29");
+        assert!(days_before("2026-13-01", 1).is_err());
+    }
+
+    #[test]
+    fn counts_days_forward_and_between_dates() {
+        assert_eq!(days_after("2026-12-30", 3).unwrap(), "2027-01-02");
+        assert_eq!(days_apart("2026-12-30", "2027-01-02").unwrap(), 3);
+        assert_eq!(days_apart("2027-01-02", "2026-12-30").unwrap(), 3);
+        assert!(days_apart("2026-12-30", "bad").is_err());
+    }
+
+    #[test]
+    fn today_is_a_valid_date() {
+        assert!(validated_date(&today()).is_ok());
     }
 }

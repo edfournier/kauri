@@ -19,7 +19,6 @@ export const commands = {
 	listTransactionsForYear: (year: number, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions_for_year", { year }, options),
 	createTransaction: (transaction: NewTransaction, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("create_transaction", { transaction }, options),
 	updateTransactionCategory: (transactionId: string, categoryId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("update_transaction_category", { transactionId, categoryId }, options),
-	syncTransactions: (options?: InvokeOptions) => __TAURI_INVOKE<SyncResult>("sync_transactions", undefined, options),
 	getPlaidSettings: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("get_plaid_settings", undefined, options),
 	savePlaidCredentials: (credentials: PlaidCredentialsInput, options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("save_plaid_credentials", { credentials }, options),
 	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
@@ -27,6 +26,7 @@ export const commands = {
 	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
 	connectPlaidBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_plaid_bank", { link }, options),
 	updateBankAccounts: (connectionId: string, changes: BankAccountChanges, options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("update_bank_accounts", { connectionId, changes }, options),
+	syncBanks: (options?: InvokeOptions) => __TAURI_INVOKE<BankSyncResult>("sync_banks", undefined, options),
 	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),
 };
 
@@ -65,6 +65,7 @@ export type BankAccount = {
 	mask?: string | null,
 	kind: BankAccountKind,
 	isoCurrencyCode?: string | null,
+	importFrom?: string | null,
 };
 
 export type BankAccountChanges = {
@@ -104,6 +105,21 @@ export type BankDisconnection = {
 };
 
 export type BankProvider = { kind: "plaid"; environment: PlaidEnvironment };
+
+export type BankSyncFailure = {
+	connectionId: string,
+	institutionName?: string | null,
+	message: string,
+};
+
+export type BankSyncResult = {
+	banks: number,
+	added: number,
+	updated: number,
+	matched: number,
+	removed: number,
+	failures: BankSyncFailure[],
+};
 
 export type BudgetCategory = {
 	id: string,
@@ -182,11 +198,6 @@ export type PlaidSettings = {
 	configured: boolean,
 	environment?: PlaidEnvironment | null,
 	clientIdHint?: string | null,
-};
-
-export type SyncResult = {
-	added: number,
-	message: string,
 };
 
 export type TransactionDirection = "in" | "out";

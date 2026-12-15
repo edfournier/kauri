@@ -42,6 +42,11 @@ impl PlaidCredentialSource {
         }))
     }
 
+    pub(super) async fn credentials_for(&self, environment: PlaidEnvironment) -> AppResult<Option<PlaidCredentials>> {
+        let credentials = self.credentials().await?;
+        Ok(credentials.filter(|credentials| credentials.environment == environment))
+    }
+
     pub(super) async fn required_credentials(&self) -> AppResult<PlaidCredentials> {
         self.credentials()
             .await?

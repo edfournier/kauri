@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
+import type { Notice } from "../../domain/notices";
 
-type ToastProps = {
-    message: string;
-    variant?: "success" | "error";
+type ToastProps = Notice & {
     onClose: () => void;
 };
 

@@ -70,10 +70,5 @@ export function useTransactionMutations() {
         },
     });
 
-    const sync = useMutation({
-        mutationFn: () => service.sync(),
-        onSuccess: refreshTransactions,
-    });
-
-    return { create, updateCategory, sync };
+    return { create, updateCategory };
 }
