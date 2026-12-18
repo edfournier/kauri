@@ -576,7 +576,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .set_transaction_category(transaction_id, Some("coffee"))
+            .set_transaction_classification(transaction_id, Some("coffee"), false)
             .await
             .unwrap();
     }
@@ -671,6 +671,125 @@ mod tests {
         assert_eq!(all[0].date, "2026-12-07");
         assert_eq!(all[0].amount_cents, -500);
         assert_eq!(all[0].category_id.as_deref(), Some("coffee"));
+    }
+
+    async fn card_side(store: &SqliteStore) -> String {
+        store
+            .insert_account(&Account {
+                id: "visa".into(),
+                name: "Visa".into(),
+                account_type: AccountType::CreditCard,
+                link: None,
+            })
+            .await
+            .unwrap();
+        store
+            .insert_transaction(&FinanceTransaction {
+                id: "card-side".into(),
+                date: "2026-12-06".into(),
+                description: "Payment received".into(),
+                merchant: None,
+                amount_cents: 450,
+                status: TransactionStatus::Posted,
+                category_id: None,
+                category_hint: None,
+                account_id: "visa".into(),
+                source: TransactionSource::Manual,
+                transfer: true,
+                transfer_counterpart: None,
+            })
+            .await
+            .unwrap();
+        "card-side".into()
+    }
+
+    async fn counterpart_of(store: &SqliteStore, id: &str) -> Option<String> {
+        let transaction = store.find_transaction(id).await.unwrap().unwrap();
+        assert!(transaction.transfer);
+        transaction
+            .transfer_counterpart
+            .map(|counterpart| counterpart.transaction_id)
+    }
+
+    #[tokio::test]
+    async fn a_linked_transfer_stays_linked_through_updates_and_is_one_sided_once_the_bank_removes_it() {
+        let store = store().await;
+        let card_side = card_side(&store).await;
+        let mut pending = bank_transaction("pending-1", "2026-12-05", -450);
+        pending.status = TransactionStatus::Pending;
+        apply(
+            &store,
+            BankChanges {
+                added: vec![pending],
+                ..BankChanges::default()
+            },
+        )
+        .await;
+        let id = transactions(&store)
+            .await
+            .into_iter()
+            .find(|t| t.account_id == "mine")
+            .unwrap()
+            .id;
+        assert!(store.link_transfer(&id, &card_side).await.unwrap());
+
+        let mut posted = bank_transaction("posted-1", "2026-12-06", -450);
+        posted.pending_external_id = Some("pending-1".into());
+        apply(
+            &store,
+            BankChanges {
+                added: vec![posted],
+                removed: vec![removed("pending-1")],
+                ..BankChanges::default()
+            },
+        )
+        .await;
+        apply(
+            &store,
+            BankChanges {
+                modified: vec![bank_transaction("posted-1", "2026-12-07", -450)],
+                ..BankChanges::default()
+            },
+        )
+        .await;
+
+        assert_eq!(counterpart_of(&store, &id).await.as_deref(), Some(card_side.as_str()));
+        assert_eq!(counterpart_of(&store, &card_side).await, Some(id.clone()));
+
+        apply(
+            &store,
+            BankChanges {
+                removed: vec![removed("posted-1")],
+                ..BankChanges::default()
+            },
+        )
+        .await;
+
+        assert!(store.find_transaction(&id).await.unwrap().is_none());
+        assert_eq!(counterpart_of(&store, &card_side).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_matched_transfer_keeps_its_link() {
+        let store = store().await;
+        let card_side = card_side(&store).await;
+        hand_entered(&store, "payment", "2026-12-05", -450).await;
+        assert!(store.link_transfer("payment", &card_side).await.unwrap());
+
+        let update = apply(
+            &store,
+            BankChanges {
+                added: vec![bank_transaction("t1", "2026-12-05", -450)],
+                ..BankChanges::default()
+            },
+        )
+        .await;
+
+        assert_eq!(adopted_ids(&update), [("t1", "payment")]);
+        assert_eq!(
+            counterpart_of(&store, "payment").await.as_deref(),
+            Some(card_side.as_str())
+        );
     }
 
     #[tokio::test]
@@ -869,6 +988,8 @@ mod tests {
                 category_hint: None,
                 account_id: "mine".into(),
                 source: TransactionSource::Manual,
+                transfer: false,
+                transfer_counterpart: None,
             })
             .await
             .unwrap();
@@ -1186,6 +1307,8 @@ mod tests {
                 category_hint: None,
                 account_id: "mine".into(),
                 source: TransactionSource::Plaid,
+                transfer: false,
+                transfer_counterpart: None,
             })
             .await
             .unwrap();

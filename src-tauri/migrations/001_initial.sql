@@ -32,8 +32,13 @@ CREATE TABLE transactions (
     bank_account_id TEXT REFERENCES bank_accounts (id) ON DELETE SET NULL,
     external_id TEXT,
     matched INTEGER NOT NULL DEFAULT 0 CHECK (matched IN (0, 1)),
+    transfer INTEGER NOT NULL DEFAULT 0 CHECK (transfer IN (0, 1)),
+    transfer_counterpart_id TEXT UNIQUE REFERENCES transactions (id) ON DELETE SET NULL,
     UNIQUE (bank_account_id, external_id),
-    CHECK ((bank_account_id IS NULL) OR (external_id IS NOT NULL))
+    CHECK ((bank_account_id IS NULL) OR (external_id IS NOT NULL)),
+    CHECK ((transfer = 0) OR (category_id IS NULL)),
+    CHECK ((transfer_counterpart_id IS NULL) OR (transfer = 1)),
+    CHECK ((transfer_counterpart_id IS NULL) OR (transfer_counterpart_id <> id))
 );
 
 CREATE INDEX transactions_date_idx ON transactions (date);

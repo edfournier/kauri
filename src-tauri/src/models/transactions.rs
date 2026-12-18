@@ -51,6 +51,30 @@ pub struct FinanceTransaction {
     pub category_hint: Option<String>,
     pub account_id: String,
     pub source: TransactionSource,
+    pub transfer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer_counterpart: Option<TransferCounterpart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferCounterpart {
+    pub transaction_id: String,
+    pub account_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TransactionClassification {
+    Uncategorized,
+    Category(CategoryChoice),
+    Transfer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryChoice {
+    pub category_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -62,8 +86,7 @@ pub struct NewTransaction {
     pub merchant: Option<String>,
     pub amount_cents: i64,
     pub status: TransactionStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category_id: Option<String>,
+    pub classification: TransactionClassification,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_hint: Option<String>,
     pub account_id: String,

@@ -1,6 +1,12 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
-import type { Account, BudgetCategory, NewTransaction, TransactionDirection } from "../../gen/bindings";
+import type {
+    Account,
+    BudgetCategory,
+    NewTransaction,
+    TransactionClassification,
+    TransactionDirection,
+} from "../../gen/bindings";
 import { categoryGroupsFor, today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
@@ -12,8 +18,26 @@ const directions: { value: TransactionDirection; label: string; placeholder: str
     { value: "in", label: "Money in", placeholder: "e.g. Paycheck or a refund" },
 ];
 
+const uncategorizedOption = "uncategorized";
+const transferOption = "transfer";
+const categoryOptionPrefix = "category:";
+
+function categoryOption(categoryId: string) {
+    return `${categoryOptionPrefix}${categoryId}`;
+}
+
+function classificationFor(option: string): TransactionClassification {
+    if (option === transferOption) {
+        return { kind: "transfer" };
+    }
+    return option.startsWith(categoryOptionPrefix)
+        ? { kind: "category", categoryId: option.slice(categoryOptionPrefix.length) }
+        : { kind: "uncategorized" };
+}
+
 function suggestedCategory(direction: TransactionDirection, categories: BudgetCategory[]) {
-    return categoryGroupsFor(direction, categories)[0]?.categories[0]?.id ?? "";
+    const categoryId = categoryGroupsFor(direction, categories)[0]?.categories[0]?.id;
+    return categoryId ? categoryOption(categoryId) : uncategorizedOption;
 }
 
 type TransactionDialogProps = {
@@ -29,7 +53,7 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
     const [date, setDate] = useState(today);
     const [amount, setAmount] = useState("");
     const [chosenAccountId, setAccountId] = useState("");
-    const [categoryId, setCategoryId] = useState(() => suggestedCategory("out", categories));
+    const [categoryChoice, setCategoryChoice] = useState(() => suggestedCategory("out", categories));
     const [error, setError] = useState("");
 
     const accountId = accounts.some((account) => account.id === chosenAccountId)
@@ -38,7 +62,7 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
     const groups = categoryGroupsFor(direction, categories);
     const categoryOptions = groups.flatMap((group, index) =>
         group.categories.map((category) => ({
-            value: category.id,
+            value: categoryOption(category.id),
             label: index === 0 ? category.name : `${category.name} (${group.kind})`,
         })),
     );
@@ -46,9 +70,15 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
     function chooseDirection(next: TransactionDirection) {
         setDirection(next);
         const preferredKind = next === "in" ? "income" : "expense";
-        const selected = categories.find((category) => category.id === categoryId);
+        const classification = classificationFor(categoryChoice);
+        if (classification.kind === "transfer") {
+            return;
+        }
+
+        const selectedId = classification.kind === "category" ? classification.categoryId : undefined;
+        const selected = categories.find((category) => category.id === selectedId);
         if (selected?.kind !== preferredKind) {
-            setCategoryId(suggestedCategory(next, categories));
+            setCategoryChoice(suggestedCategory(next, categories));
         }
     }
 
@@ -69,7 +99,7 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
             merchant: description.trim(),
             amountCents: direction === "in" ? cents : -cents,
             status: "posted",
-            categoryId: categoryId || undefined,
+            classification: classificationFor(categoryChoice),
             accountId,
         });
     }
@@ -140,11 +170,15 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                 </Field>
                 <Field label="Category">
                     <FilterDropdown
-                        value={categoryId}
+                        value={categoryChoice}
                         ariaLabel="Transaction category"
                         noTopMargin
-                        onChange={setCategoryId}
-                        options={[{ value: "", label: "Uncategorized" }, ...categoryOptions]}
+                        onChange={setCategoryChoice}
+                        options={[
+                            { value: uncategorizedOption, label: "Uncategorized" },
+                            { value: transferOption, label: "Transfer" },
+                            ...categoryOptions,
+                        ]}
                     />
                 </Field>
                 {error && (
@@ -153,7 +187,8 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                     </p>
                 )}
                 <p className="text-xs leading-5 text-stone-500">
-                    For a refund, choose Money in and the expense category it came back to.
+                    For a refund, choose Money in and the expense category it came back to. For money moved between your
+                    own accounts, choose Transfer.
                 </p>
                 <div className="flex justify-end gap-2 pt-2">
                     <button type="button" onClick={onClose} className="button-secondary">

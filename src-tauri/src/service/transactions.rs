@@ -2,10 +2,14 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::dates::{validated_date, validated_month};
+use super::dates::{days_apart, validated_date, validated_month};
 use crate::error::{AppError, AppResult};
-use crate::models::{FinanceTransaction, NewTransaction, TransactionQuery, TransactionSource, MAX_SAFE_CENTS};
+use crate::models::{
+    FinanceTransaction, NewTransaction, TransactionClassification, TransactionQuery, TransactionSource, MAX_SAFE_CENTS,
+};
 use crate::store::{AccountStore, CategoryStore, TransactionStore};
+
+const TRANSFER_CANDIDATE_LIMIT: usize = 20;
 
 pub struct TransactionService {
     transactions: Arc<dyn TransactionStore>,
@@ -51,9 +55,7 @@ impl TransactionService {
             return Err(AppError::new("Enter a valid amount."));
         }
 
-        if let Some(category_id) = &input.category_id {
-            self.check_category(category_id).await?;
-        }
+        let (category_id, transfer) = self.classification_columns(&input.classification).await?;
 
         let transaction = FinanceTransaction {
             id: Uuid::new_v4().to_string(),
@@ -62,29 +64,112 @@ impl TransactionService {
             merchant: input.merchant,
             amount_cents: input.amount_cents,
             status: input.status,
-            category_id: input.category_id,
+            category_id: category_id.map(Into::into),
             category_hint: input.category_hint,
             account_id: input.account_id,
             source: TransactionSource::Manual,
+            transfer,
+            transfer_counterpart: None,
         };
 
         self.transactions.insert_transaction(&transaction).await?;
         Ok(transaction)
     }
 
-    pub async fn update_transaction_category(
+    pub async fn classify_transaction(
         &self,
         transaction_id: &str,
-        category_id: Option<&str>,
+        classification: &TransactionClassification,
     ) -> AppResult<FinanceTransaction> {
-        if let Some(category_id) = category_id {
-            self.check_category(category_id).await?;
-        }
+        let (category_id, transfer) = self.classification_columns(classification).await?;
 
         self.transactions
-            .set_transaction_category(transaction_id, category_id)
+            .set_transaction_classification(transaction_id, category_id, transfer)
             .await?
-            .ok_or_else(|| AppError::new("Transaction not found."))
+            .ok_or_else(transaction_not_found)
+    }
+
+    pub async fn list_transfer_candidates(&self, transaction_id: &str) -> AppResult<Vec<FinanceTransaction>> {
+        let transaction = self.find_transaction(transaction_id).await?;
+        let Some(opposite_cents) = transaction.amount_cents.checked_neg() else {
+            return Ok(Vec::new());
+        };
+
+        let candidates = self
+            .transactions
+            .list_transfer_candidates(&transaction.account_id, opposite_cents)
+            .await?;
+
+        let mut by_distance = candidates
+            .into_iter()
+            .map(|candidate| Ok((days_apart(&transaction.date, &candidate.date)?, candidate)))
+            .collect::<AppResult<Vec<_>>>()?;
+        by_distance.sort_by(|(days, candidate), (other_days, other)| {
+            days.cmp(other_days).then_with(|| candidate.id.cmp(&other.id))
+        });
+
+        Ok(by_distance
+            .into_iter()
+            .take(TRANSFER_CANDIDATE_LIMIT)
+            .map(|(_, candidate)| candidate)
+            .collect())
+    }
+
+    pub async fn link_transfer(&self, transaction_id: &str, counterpart_id: &str) -> AppResult<FinanceTransaction> {
+        let transaction = self.find_transaction(transaction_id).await?;
+        let counterpart = self.find_transaction(counterpart_id).await?;
+
+        if transaction.account_id == counterpart.account_id {
+            return Err(AppError::new("Choose a transaction in another account."));
+        }
+
+        if transaction.amount_cents.checked_neg() != Some(counterpart.amount_cents) {
+            return Err(AppError::new(
+                "The other side of a transfer must have the opposite amount.",
+            ));
+        }
+
+        let already_linked = || AppError::new("One of these transactions is already linked to another transfer.");
+        if transaction.transfer_counterpart.is_some() || counterpart.transfer_counterpart.is_some() {
+            return Err(already_linked());
+        }
+
+        if !self.transactions.link_transfer(transaction_id, counterpart_id).await? {
+            return Err(already_linked());
+        }
+
+        self.find_transaction(transaction_id).await
+    }
+
+    pub async fn unlink_transfer(&self, transaction_id: &str) -> AppResult<FinanceTransaction> {
+        let transaction = self.find_transaction(transaction_id).await?;
+        if transaction.transfer_counterpart.is_none() {
+            return Err(AppError::new("This transfer isn't linked to another transaction."));
+        }
+
+        self.transactions.unlink_transfer(transaction_id).await?;
+        self.find_transaction(transaction_id).await
+    }
+
+    async fn classification_columns<'a>(
+        &self,
+        classification: &'a TransactionClassification,
+    ) -> AppResult<(Option<&'a str>, bool)> {
+        match classification {
+            TransactionClassification::Uncategorized => Ok((None, false)),
+            TransactionClassification::Category(choice) => {
+                self.check_category(&choice.category_id).await?;
+                Ok((Some(&choice.category_id), false))
+            }
+            TransactionClassification::Transfer => Ok((None, true)),
+        }
+    }
+
+    async fn find_transaction(&self, transaction_id: &str) -> AppResult<FinanceTransaction> {
+        self.transactions
+            .find_transaction(transaction_id)
+            .await?
+            .ok_or_else(transaction_not_found)
     }
 
     async fn check_category(&self, category_id: &str) -> AppResult<()> {
@@ -95,21 +180,27 @@ impl TransactionService {
     }
 }
 
+fn transaction_not_found() -> AppError {
+    AppError::new("Transaction not found.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Account, AccountType, BudgetCategory, CategoryKind, TransactionStatus};
+    use crate::models::{Account, AccountType, BudgetCategory, CategoryChoice, CategoryKind, TransactionStatus};
     use crate::store::SqliteStore;
 
     async fn setup() -> (Arc<SqliteStore>, TransactionService) {
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        let wallet = Account {
-            id: "wallet".into(),
-            name: "Wallet".into(),
-            account_type: AccountType::Cash,
-            link: None,
-        };
-        store.insert_account(&wallet).await.unwrap();
+        for (id, name) in [("wallet", "Wallet"), ("checking", "Checking"), ("visa", "Visa")] {
+            let account = Account {
+                id: id.into(),
+                name: name.into(),
+                account_type: AccountType::Cash,
+                link: None,
+            };
+            store.insert_account(&account).await.unwrap();
+        }
 
         let service = TransactionService::new(store.clone(), store.clone(), store.clone());
         (store, service)
@@ -124,6 +215,12 @@ mod tests {
         store.insert_category(&category).await.unwrap();
     }
 
+    fn category(category_id: &str) -> TransactionClassification {
+        TransactionClassification::Category(CategoryChoice {
+            category_id: category_id.into(),
+        })
+    }
+
     fn new_transaction(category_id: Option<&str>, amount_cents: i64) -> NewTransaction {
         NewTransaction {
             date: "2026-12-03".into(),
@@ -131,10 +228,26 @@ mod tests {
             merchant: None,
             amount_cents,
             status: TransactionStatus::Posted,
-            category_id: category_id.map(Into::into),
+            classification: category_id.map_or(TransactionClassification::Uncategorized, category),
             category_hint: None,
             account_id: "wallet".into(),
         }
+    }
+
+    async fn add_in(
+        service: &TransactionService,
+        account_id: &str,
+        date: &str,
+        amount_cents: i64,
+    ) -> FinanceTransaction {
+        let mut input = new_transaction(None, amount_cents);
+        input.account_id = account_id.into();
+        input.date = date.into();
+        service.create_transaction(input).await.unwrap()
+    }
+
+    async fn find(store: &SqliteStore, id: &str) -> FinanceTransaction {
+        store.find_transaction(id).await.unwrap().unwrap()
     }
 
     #[tokio::test]
@@ -185,7 +298,7 @@ mod tests {
         assert_eq!(refund.amount_cents, 500);
         assert_eq!(reversed_paycheck.amount_cents, -40_000);
         assert!(service
-            .update_transaction_category(&refund.id, Some("salary"))
+            .classify_transaction(&refund.id, &category("salary"))
             .await
             .is_ok());
     }
@@ -197,19 +310,25 @@ mod tests {
         let created = service.create_transaction(new_transaction(None, 100)).await.unwrap();
 
         let updated = service
-            .update_transaction_category(&created.id, Some("gas"))
+            .classify_transaction(&created.id, &category("gas"))
             .await
             .unwrap();
         assert_eq!(updated.category_id.as_deref(), Some("gas"));
 
-        let cleared = service.update_transaction_category(&created.id, None).await.unwrap();
+        let cleared = service
+            .classify_transaction(&created.id, &TransactionClassification::Uncategorized)
+            .await
+            .unwrap();
         assert_eq!(cleared.category_id, None);
 
         assert!(service
-            .update_transaction_category(&created.id, Some("missing"))
+            .classify_transaction(&created.id, &category("missing"))
             .await
             .is_err());
-        assert!(service.update_transaction_category("missing", None).await.is_err());
+        assert!(service
+            .classify_transaction("missing", &TransactionClassification::Uncategorized)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -246,5 +365,144 @@ mod tests {
             category_id: None,
         };
         assert!(service.list_transactions(&query).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn marking_a_transfer_clears_the_category_and_a_category_clears_the_mark() {
+        let (store, service) = setup().await;
+        add_category(&store, "gas", CategoryKind::Expense).await;
+        let created = service
+            .create_transaction(new_transaction(Some("gas"), -100))
+            .await
+            .unwrap();
+
+        let transfer = service
+            .classify_transaction(&created.id, &TransactionClassification::Transfer)
+            .await
+            .unwrap();
+        assert!(transfer.transfer);
+        assert_eq!(transfer.category_id, None);
+
+        let categorized = service
+            .classify_transaction(&created.id, &category("gas"))
+            .await
+            .unwrap();
+        assert!(!categorized.transfer);
+        assert_eq!(categorized.category_id.as_deref(), Some("gas"));
+    }
+
+    #[tokio::test]
+    async fn creates_a_transfer() {
+        let (_, service) = setup().await;
+
+        let mut input = new_transaction(None, -5_000);
+        input.classification = TransactionClassification::Transfer;
+        let created = service.create_transaction(input).await.unwrap();
+
+        assert!(created.transfer);
+        assert_eq!(created.category_id, None);
+        assert_eq!(created.transfer_counterpart, None);
+    }
+
+    #[tokio::test]
+    async fn links_both_sides_and_marks_them_as_transfers() {
+        let (store, service) = setup().await;
+        add_category(&store, "rent", CategoryKind::Expense).await;
+        let payment = add_in(&service, "checking", "2026-12-03", -20_000).await;
+        let mut received = new_transaction(Some("rent"), 20_000);
+        received.account_id = "visa".into();
+        let received = service.create_transaction(received).await.unwrap();
+
+        let linked = service.link_transfer(&payment.id, &received.id).await.unwrap();
+
+        let counterpart = linked.transfer_counterpart.unwrap();
+        assert!(linked.transfer);
+        assert_eq!(counterpart.transaction_id, received.id);
+        assert_eq!(counterpart.account_id, "visa");
+
+        let other_side = find(&store, &received.id).await;
+        assert!(other_side.transfer);
+        assert_eq!(other_side.category_id, None);
+        assert_eq!(other_side.transfer_counterpart.unwrap().transaction_id, payment.id);
+    }
+
+    #[tokio::test]
+    async fn rejects_links_in_the_same_account_with_other_amounts_or_already_linked() {
+        let (_, service) = setup().await;
+        let payment = add_in(&service, "checking", "2026-12-03", -20_000).await;
+        let same_account = add_in(&service, "checking", "2026-12-03", 20_000).await;
+        let other_amount = add_in(&service, "visa", "2026-12-03", 19_999).await;
+        let same_sign = add_in(&service, "visa", "2026-12-03", -20_000).await;
+        let received = add_in(&service, "visa", "2026-12-03", 20_000).await;
+        let second_received = add_in(&service, "wallet", "2026-12-03", 20_000).await;
+
+        assert!(service.link_transfer(&payment.id, &same_account.id).await.is_err());
+        assert!(service.link_transfer(&payment.id, &payment.id).await.is_err());
+        assert!(service.link_transfer(&payment.id, &other_amount.id).await.is_err());
+        assert!(service.link_transfer(&payment.id, &same_sign.id).await.is_err());
+        assert!(service.link_transfer(&payment.id, "missing").await.is_err());
+
+        service.link_transfer(&payment.id, &received.id).await.unwrap();
+        assert!(service.link_transfer(&payment.id, &second_received.id).await.is_err());
+        assert!(service.link_transfer(&second_received.id, &received.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn unlinking_or_categorizing_one_side_leaves_one_sided_transfers() {
+        let (store, service) = setup().await;
+        add_category(&store, "gas", CategoryKind::Expense).await;
+        let payment = add_in(&service, "checking", "2026-12-03", -20_000).await;
+        let received = add_in(&service, "visa", "2026-12-04", 20_000).await;
+
+        service.link_transfer(&payment.id, &received.id).await.unwrap();
+        let unlinked = service.unlink_transfer(&received.id).await.unwrap();
+        assert!(unlinked.transfer);
+        assert_eq!(unlinked.transfer_counterpart, None);
+
+        let other_side = find(&store, &payment.id).await;
+        assert!(other_side.transfer);
+        assert_eq!(other_side.transfer_counterpart, None);
+        assert!(service.unlink_transfer(&payment.id).await.is_err());
+
+        service.link_transfer(&payment.id, &received.id).await.unwrap();
+        service
+            .classify_transaction(&payment.id, &category("gas"))
+            .await
+            .unwrap();
+        let left = find(&store, &received.id).await;
+        assert!(left.transfer);
+        assert_eq!(left.transfer_counterpart, None);
+    }
+
+    #[tokio::test]
+    async fn lists_unlinked_opposite_amounts_in_other_accounts_closest_date_first() {
+        let (_, service) = setup().await;
+        let payment = add_in(&service, "checking", "2026-12-10", -20_000).await;
+        let far = add_in(&service, "visa", "2026-11-01", 20_000).await;
+        let near = add_in(&service, "visa", "2026-12-12", 20_000).await;
+        let nearest = add_in(&service, "wallet", "2026-12-09", 20_000).await;
+        add_in(&service, "checking", "2026-12-10", 20_000).await;
+        add_in(&service, "visa", "2026-12-10", 19_999).await;
+        let linked = add_in(&service, "visa", "2026-12-10", 20_000).await;
+        let linked_other = add_in(&service, "wallet", "2026-12-10", -20_000).await;
+        service.link_transfer(&linked.id, &linked_other.id).await.unwrap();
+
+        let candidates = service.list_transfer_candidates(&payment.id).await.unwrap();
+
+        let ids: Vec<_> = candidates.iter().map(|candidate| candidate.id.as_str()).collect();
+        assert_eq!(ids, [nearest.id.as_str(), near.id.as_str(), far.id.as_str()]);
+    }
+
+    #[tokio::test]
+    async fn limits_transfer_candidates() {
+        let (_, service) = setup().await;
+        let payment = add_in(&service, "checking", "2026-12-10", -500).await;
+        for _ in 0..TRANSFER_CANDIDATE_LIMIT + 5 {
+            add_in(&service, "visa", "2026-12-10", 500).await;
+        }
+
+        let candidates = service.list_transfer_candidates(&payment.id).await.unwrap();
+
+        assert_eq!(candidates.len(), TRANSFER_CANDIDATE_LIMIT);
     }
 }

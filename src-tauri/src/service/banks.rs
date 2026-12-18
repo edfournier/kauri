@@ -567,6 +567,8 @@ mod tests {
             category_hint: None,
             account_id: "mine".into(),
             source: TransactionSource::Manual,
+            transfer: false,
+            transfer_counterpart: None,
         };
         store.insert_transaction(&transaction).await.unwrap();
 
@@ -965,6 +967,8 @@ mod tests {
             category_hint: None,
             account_id: account_id.into(),
             source: TransactionSource::Manual,
+            transfer: false,
+            transfer_counterpart: None,
         }
     }
 

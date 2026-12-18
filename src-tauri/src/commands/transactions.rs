@@ -1,4 +1,4 @@
-use crate::{AppResult, FinanceTransaction, NewTransaction, TransactionQuery};
+use crate::{AppResult, FinanceTransaction, NewTransaction, TransactionClassification, TransactionQuery};
 use tauri::State;
 
 use crate::TransactionService;
@@ -32,12 +32,38 @@ pub async fn create_transaction(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_transaction_category(
+pub async fn classify_transaction(
     service: State<'_, TransactionService>,
     transaction_id: String,
-    category_id: Option<String>,
+    classification: TransactionClassification,
 ) -> AppResult<FinanceTransaction> {
-    service
-        .update_transaction_category(&transaction_id, category_id.as_deref())
-        .await
+    service.classify_transaction(&transaction_id, &classification).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_transfer_candidates(
+    service: State<'_, TransactionService>,
+    transaction_id: String,
+) -> AppResult<Vec<FinanceTransaction>> {
+    service.list_transfer_candidates(&transaction_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_transfer(
+    service: State<'_, TransactionService>,
+    transaction_id: String,
+    counterpart_id: String,
+) -> AppResult<FinanceTransaction> {
+    service.link_transfer(&transaction_id, &counterpart_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn unlink_transfer(
+    service: State<'_, TransactionService>,
+    transaction_id: String,
+) -> AppResult<FinanceTransaction> {
+    service.unlink_transfer(&transaction_id).await
 }

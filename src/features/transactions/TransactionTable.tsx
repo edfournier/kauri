@@ -1,31 +1,34 @@
-import type { Account, BudgetCategory, FinanceTransaction } from "../../gen/bindings";
+import type { Account, BudgetCategory, FinanceTransaction, TransactionClassification } from "../../gen/bindings";
 import { accountName } from "../../domain/accounts";
-import { directionOf, formatSignedMoney } from "../../domain/transactions";
+import { classificationOf, directionOf, displayDate, formatSignedMoney } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
-
-function displayDate(value: string) {
-    return new Date(`${value}T12:00:00`).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-    });
-}
 
 type TransactionTableProps = {
     transactions: FinanceTransaction[];
     accounts: Account[];
     categories: BudgetCategory[];
-    savingCategoryId?: string;
-    onCategoryChange: (transactionId: string, categoryId?: string) => void;
+    savingId?: string;
+    onClassify: (transactionId: string, classification: TransactionClassification) => void;
+    onLinkTransfer: (transaction: FinanceTransaction) => void;
+    onUnlinkTransfer: (transactionId: string) => void;
 };
+
+function amountTone(transaction: FinanceTransaction) {
+    if (transaction.transfer) {
+        return "text-stone-600";
+    }
+    return transaction.amountCents < 0 ? "text-rose-700" : "text-emerald-800";
+}
 
 export function TransactionTable({
     transactions,
     accounts,
     categories,
-    savingCategoryId,
-    onCategoryChange,
+    savingId,
+    onClassify,
+    onLinkTransfer,
+    onUnlinkTransfer,
 }: TransactionTableProps) {
     if (!transactions.length) {
         return (
@@ -59,10 +62,17 @@ export function TransactionTable({
                                 <CategorySelect
                                     categories={categories}
                                     direction={directionOf(transaction.amountCents)}
-                                    value={transaction.categoryId ?? undefined}
+                                    value={classificationOf(transaction)}
+                                    linkedAccountName={
+                                        transaction.transferCounterpart
+                                            ? accountName(accounts, transaction.transferCounterpart.accountId)
+                                            : undefined
+                                    }
                                     transactionDescription={transaction.description}
-                                    disabled={savingCategoryId === transaction.id}
-                                    onChange={(categoryId) => onCategoryChange(transaction.id, categoryId)}
+                                    disabled={savingId === transaction.id}
+                                    onChange={(classification) => onClassify(transaction.id, classification)}
+                                    onLinkTransfer={() => onLinkTransfer(transaction)}
+                                    onUnlinkTransfer={() => onUnlinkTransfer(transaction.id)}
                                 />
                             </div>
                             <div className="truncate pl-12 text-xs text-stone-500 md:pl-0">
@@ -70,7 +80,7 @@ export function TransactionTable({
                             </div>
                             <div className="pl-12 text-xs text-stone-500 md:pl-0">{displayDate(transaction.date)}</div>
                             <div
-                                className={`pl-12 text-sm font-normal tabular-nums md:pl-0 md:text-right ${transaction.amountCents < 0 ? "text-rose-700" : "text-emerald-800"}`}
+                                className={`pl-12 text-sm font-normal tabular-nums md:pl-0 md:text-right ${amountTone(transaction)}`}
                             >
                                 {formatSignedMoney(transaction.amountCents)}
                                 {transaction.status === "pending" && (
