@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::clients::plaid::{
-    LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidBalances, PlaidCredentials, PlaidError,
-    PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
-    TransactionsUpdateStatus,
+use super::api::{PlaidBalances, TransactionsUpdateStatus};
+use super::{
+    LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidResult,
+    PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
 };
 use crate::secrets::{KeyringSecretStore, Secret};
 

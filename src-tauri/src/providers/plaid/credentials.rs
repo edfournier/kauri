@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::clients::plaid::PlaidCredentials;
+use super::PlaidCredentials;
 use crate::error::{AppError, AppResult};
 use crate::models::PlaidEnvironment;
 use crate::secrets::{SecretKey, SecretStore};

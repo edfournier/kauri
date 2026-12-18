@@ -3,51 +3,14 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use super::optional_text;
-use crate::error::{AppError, AppResult};
-use crate::models::{BankConnection, BankConnectionStatus, BankProvider, TransactionSource, TransactionStatus};
+use crate::error::AppResult;
+use crate::models::{BankConnection, BankConnectionStatus, BankProvider, TransactionSource};
+use crate::providers::{BankChanges, BankTransaction, RemovedBankTransaction};
 use crate::service::dates::{days_apart, days_before, validated_date};
 use crate::store::{BankSyncUpdate, ImportedTransaction, MatchCandidate, TransactionStore};
 
 const DEFAULT_DESCRIPTION: &str = "Bank transaction";
 const MATCH_DAYS: u64 = 3;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::service) struct BankTransaction {
-    pub external_id: String,
-    pub bank_account_external_id: String,
-    pub date: String,
-    pub description: String,
-    pub merchant: Option<String>,
-    pub amount_cents: i64,
-    pub status: TransactionStatus,
-    pub pending_external_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::service) struct RemovedBankTransaction {
-    pub external_id: String,
-    pub bank_account_external_id: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::service) struct BankChanges {
-    pub added: Vec<BankTransaction>,
-    pub modified: Vec<BankTransaction>,
-    pub removed: Vec<RemovedBankTransaction>,
-    pub cursor: String,
-}
-
-#[derive(Debug)]
-pub(in crate::service) enum BankSyncError {
-    SignInNeeded,
-    Failed(AppError),
-}
-
-impl From<AppError> for BankSyncError {
-    fn from(error: AppError) -> Self {
-        Self::Failed(error)
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct SyncCounts {
@@ -474,7 +437,7 @@ mod tests {
     use super::*;
     use crate::models::{
         Account, AccountType, BankAccount, BankAccountKind, BankConnectionStatus, BankProvider, BudgetCategory,
-        CategoryKind, FinanceTransaction, PlaidEnvironment, TransactionSource,
+        CategoryKind, FinanceTransaction, PlaidEnvironment, TransactionSource, TransactionStatus,
     };
     use crate::store::{
         AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, CategoryStore, SqliteStore,

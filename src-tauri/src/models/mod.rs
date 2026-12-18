@@ -7,8 +7,8 @@ mod transactions;
 pub use accounts::{Account, AccountDetails, AccountLink, AccountType};
 pub use banks::{
     BankAccount, BankAccountChanges, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
-    BankConnectionStatus, BankDisconnection, BankProvider, BankSyncFailure, BankSyncResult, ExistingAccountForBank,
-    NewAccountFromBank,
+    BankConnectionStatus, BankDisconnection, BankLinkResult, BankLinkStart, BankProvider, BankProviderKind,
+    BankSyncFailure, BankSyncResult, ExistingAccountForBank, NewAccountFromBank,
 };
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};
 pub use plaid::{PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken, PlaidSettings};

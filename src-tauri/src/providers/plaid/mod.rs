@@ -1,15 +1,21 @@
-mod banks;
+mod adapter;
+mod api;
 mod credentials;
 #[cfg(test)]
-pub(in crate::service) mod fake;
+pub(crate) mod fake;
+mod http;
 mod settings;
 mod sync;
 
-pub(super) use banks::PlaidBanks;
+pub use adapter::PlaidProvider;
+pub use api::{
+    LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidProduct,
+    PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
+};
 pub use credentials::PlaidCredentialSource;
+pub use http::HttpPlaidClient;
 pub use settings::PlaidSettingsService;
 
-use crate::clients::plaid::PlaidError;
 use crate::error::AppError;
 
 const COUNTRY_CODES: [&str; 1] = ["US"];
