@@ -3,6 +3,7 @@ import type { SyntheticEvent } from "react";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import type { DropdownOption } from "../../components/ui/FilterDropdown";
 import { Modal } from "../../components/ui/Modal";
+import { SelectionList, SelectionRow } from "../../components/ui/SelectionList";
 import { accountNumber, accountTypeLabels, canBecomeAccount, suggestedAccountType } from "../../domain/accounts";
 import type { Account, BankAccount, BankAccountChanges, BankAccountTarget, BankConnection } from "../../gen/bindings";
 
@@ -150,7 +151,7 @@ export function BankAccountPicker({
                 )}
 
                 {choices.length ? (
-                    <ul className="divide-y divide-stone-100 rounded-xl border border-stone-200">
+                    <SelectionList>
                         {choices.map((choice, index) => (
                             <ChoiceRow
                                 key={choice.bankAccount.id}
@@ -160,7 +161,7 @@ export function BankAccountPicker({
                                 onChange={(changes) => change(index, changes)}
                             />
                         ))}
-                    </ul>
+                    </SelectionList>
                 ) : (
                     <p className="text-sm text-stone-500">This bank has no accounts Kauri can add.</p>
                 )}
@@ -199,10 +200,9 @@ type ChoiceRowProps = {
 
 function ChoiceRow({ choice, accountType, targetOptions, onChange }: ChoiceRowProps) {
     const { bankAccount, linked, selected } = choice;
-    const muted = selected ? "text-stone-500" : "text-stone-400";
 
     return (
-        <li className="flex items-center gap-3 px-4 py-2.5">
+        <SelectionRow selected={selected}>
             <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm">
                 <input
                     type="checkbox"
@@ -210,12 +210,12 @@ function ChoiceRow({ choice, accountType, targetOptions, onChange }: ChoiceRowPr
                     onChange={(event) => onChange({ selected: event.target.checked })}
                     className="size-4 shrink-0 accent-emerald-800"
                 />
-                <span className={`truncate ${selected ? "text-stone-800" : "text-stone-400"}`}>{bankAccount.name}</span>
+                <span className="truncate text-stone-800">{bankAccount.name}</span>
             </label>
 
-            <span className={`w-16 shrink-0 font-mono text-sm ${muted}`}>{accountNumber(bankAccount.mask)}</span>
+            <span className="w-16 shrink-0 font-mono text-sm text-stone-500">{accountNumber(bankAccount.mask)}</span>
 
-            <span className={`w-24 shrink-0 text-xs ${muted}`}>{accountType}</span>
+            <span className="w-24 shrink-0 text-xs text-stone-500">{accountType}</span>
 
             <div className="flex h-11 w-48 shrink-0 items-center text-xs text-stone-500 [&>*]:w-full">
                 {linked ? (
@@ -236,6 +236,6 @@ function ChoiceRow({ choice, accountType, targetOptions, onChange }: ChoiceRowPr
                     "New account"
                 )}
             </div>
-        </li>
+        </SelectionRow>
     );
 }

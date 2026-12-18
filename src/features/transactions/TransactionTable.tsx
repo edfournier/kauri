@@ -3,6 +3,7 @@ import { accountName } from "../../domain/accounts";
 import { classificationOf, directionOf, displayDate, formatSignedMoney } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
+import { TransferLinkChip } from "./TransferLinkChip";
 
 type TransactionTableProps = {
     transactions: FinanceTransaction[];
@@ -52,28 +53,35 @@ export function TransactionTable({
             </div>
             <div className="divide-y divide-stone-100">
                 {transactions.map((transaction) => {
+                    const saving = savingId === transaction.id;
                     return (
                         <div
                             key={transaction.id}
                             className="grid grid-cols-1 items-center gap-2 px-4 py-4 md:grid-cols-[minmax(200px,1.5fr)_minmax(130px,1fr)_minmax(110px,0.8fr)_125px_130px] md:gap-4 md:px-5"
                         >
                             <TransactionIdentity transaction={transaction} />
-                            <div className="pl-12 text-xs text-stone-600 md:pl-0">
+                            <div className="flex flex-wrap items-center gap-1.5 pl-12 text-xs text-stone-600 md:pl-0">
                                 <CategorySelect
                                     categories={categories}
                                     direction={directionOf(transaction.amountCents)}
                                     value={classificationOf(transaction)}
-                                    linkedAccountName={
-                                        transaction.transferCounterpart
-                                            ? accountName(accounts, transaction.transferCounterpart.accountId)
-                                            : undefined
-                                    }
                                     transactionDescription={transaction.description}
-                                    disabled={savingId === transaction.id}
+                                    disabled={saving}
                                     onChange={(classification) => onClassify(transaction.id, classification)}
-                                    onLinkTransfer={() => onLinkTransfer(transaction)}
-                                    onUnlinkTransfer={() => onUnlinkTransfer(transaction.id)}
                                 />
+                                {transaction.transfer && (
+                                    <TransferLinkChip
+                                        linkedAccountName={
+                                            transaction.transferCounterpart
+                                                ? accountName(accounts, transaction.transferCounterpart.accountId)
+                                                : undefined
+                                        }
+                                        transactionDescription={transaction.description}
+                                        disabled={saving}
+                                        onLink={() => onLinkTransfer(transaction)}
+                                        onUnlink={() => onUnlinkTransfer(transaction.id)}
+                                    />
+                                )}
                             </div>
                             <div className="truncate pl-12 text-xs text-stone-500 md:pl-0">
                                 {accountName(accounts, transaction.accountId)}

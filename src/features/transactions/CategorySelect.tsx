@@ -9,16 +9,13 @@ type CategorySelectProps = {
     categories: BudgetCategory[];
     direction: TransactionDirection;
     value: TransactionClassification;
-    linkedAccountName?: string;
     transactionDescription: string;
     disabled: boolean;
     onChange: (classification: TransactionClassification) => void;
-    onLinkTransfer: () => void;
-    onUnlinkTransfer: () => void;
 };
 
 type MenuItemProps = {
-    checked?: boolean;
+    checked: boolean;
     onClick: () => void;
     children: ReactNode;
 };
@@ -27,7 +24,7 @@ function MenuItem({ checked, onClick, children }: MenuItemProps) {
     return (
         <button
             type="button"
-            role={checked === undefined ? "menuitem" : "menuitemradio"}
+            role="menuitemradio"
             aria-checked={checked}
             onClick={onClick}
             className="flex w-full rounded-lg p-1.5 text-left hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-emerald-800"
@@ -41,12 +38,9 @@ export function CategorySelect({
     categories,
     direction,
     value,
-    linkedAccountName,
     transactionDescription,
     disabled,
     onChange,
-    onLinkTransfer,
-    onUnlinkTransfer,
 }: CategorySelectProps) {
     const [open, setOpen] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
@@ -56,11 +50,6 @@ export function CategorySelect({
 
     function choose(classification: TransactionClassification) {
         onChange(classification);
-        setOpen(false);
-    }
-
-    function act(action: () => void) {
-        action();
         setOpen(false);
     }
 
@@ -82,11 +71,7 @@ export function CategorySelect({
                 className="relative h-8 w-36 max-w-full overflow-hidden rounded-full border border-stone-200 bg-white px-3 text-left text-xs font-medium text-stone-700 transition hover:border-stone-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-800 disabled:opacity-100"
             >
                 <span className="block truncate pr-5">
-                    {value.kind === "transfer"
-                        ? linkedAccountName
-                            ? `Transfer · ${linkedAccountName}`
-                            : "Transfer"
-                        : (selectedCategory?.name ?? "Uncategorized")}
+                    {value.kind === "transfer" ? "Transfer" : (selectedCategory?.name ?? "Uncategorized")}
                 </span>
                 <span
                     aria-hidden="true"
@@ -112,12 +97,6 @@ export function CategorySelect({
                         <MenuItem checked={value.kind === "transfer"} onClick={() => choose({ kind: "transfer" })}>
                             Transfer
                         </MenuItem>
-                        {value.kind === "transfer" &&
-                            (linkedAccountName ? (
-                                <MenuItem onClick={() => act(onUnlinkTransfer)}>Unlink other side</MenuItem>
-                            ) : (
-                                <MenuItem onClick={() => act(onLinkTransfer)}>Link other side…</MenuItem>
-                            ))}
                         {groups.map((group) => (
                             <div key={group.kind} role="group" aria-label={group.title}>
                                 <div className="px-4 pt-2.5 pb-1 text-[10px] font-semibold tracking-[0.14em] text-stone-400 uppercase">
