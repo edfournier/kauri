@@ -4,10 +4,10 @@ use async_trait::async_trait;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
-use super::types::{
-    LinkToken, LinkTokenRequest, PlaidAccount, PlaidProduct, PublicTokenExchange, TransactionsSyncPage,
+use super::{
+    LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidProduct,
+    PlaidResult, PublicTokenExchange, TransactionsSyncPage,
 };
-use super::{PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidResult};
 use crate::models::PlaidEnvironment;
 use crate::secrets::Secret;
 
@@ -234,7 +234,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::clients::plaid::TransactionsUpdateStatus;
+    use crate::providers::plaid::api::TransactionsUpdateStatus;
 
     fn credentials() -> PlaidCredentials {
         PlaidCredentials {

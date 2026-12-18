@@ -1,7 +1,7 @@
-use crate::clients::plaid::{PlaidApi, PlaidCredentials, PlaidResult, PlaidTransaction, RemovedTransaction};
+use super::{PlaidApi, PlaidCredentials, PlaidResult, PlaidTransaction, RemovedTransaction};
 use crate::models::TransactionStatus;
+use crate::providers::{BankChanges, BankTransaction, RemovedBankTransaction};
 use crate::secrets::Secret;
-use crate::service::sync::{BankChanges, BankTransaction, RemovedBankTransaction};
 
 pub(super) const SYNC_ATTEMPTS: usize = 3;
 

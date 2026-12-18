@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use super::{country_codes, plaid_error, PlaidCredentialSource};
-use crate::clients::plaid::{PlaidApi, PlaidCredentials};
+use super::{country_codes, plaid_error, PlaidApi, PlaidCredentialSource, PlaidCredentials};
 use crate::error::{AppError, AppResult};
 use crate::models::{PlaidCredentialsInput, PlaidSettings};
 use crate::secrets::{Secret, SecretKey};
@@ -97,8 +96,8 @@ mod tests {
 
     use super::*;
     use crate::models::PlaidEnvironment;
+    use crate::providers::plaid::fake::{keyring, FakePlaidApi};
     use crate::secrets::{KeyringSecretStore, SecretStore};
-    use crate::service::plaid::fake::{keyring, FakePlaidApi};
     use crate::store::{SettingsStore, SqliteStore};
 
     struct Fixture {

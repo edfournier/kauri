@@ -5,15 +5,14 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::dates::{days_before, now_timestamp, today};
-use super::plaid::{PlaidBanks, PlaidCredentialSource};
-use super::sync::{load_snapshot, plan_sync, BankSyncError, SyncCounts};
-use crate::clients::plaid::PlaidApi;
+use super::optional_text;
+use super::sync::{load_snapshot, plan_sync, SyncCounts};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankConnectionStatus,
-    BankDisconnection, BankProvider, BankSyncFailure, BankSyncResult, PlaidLinkSuccess, PlaidLinkToken,
+    BankDisconnection, BankLinkResult, BankLinkStart, BankProviderKind, BankSyncFailure, BankSyncResult,
 };
-use crate::secrets::SecretStore;
+use crate::providers::{BankProviderAdapter, BankSyncError, LinkedBank, ReportedBankAccount};
 use crate::store::{
     AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, TransactionStore,
 };
@@ -22,7 +21,7 @@ const NEW_LINK_HISTORY_DAYS: u64 = 90;
 const LINK_OVERLAP_DAYS: u64 = 7;
 
 pub struct BankService {
-    plaid: PlaidBanks,
+    providers: Vec<Arc<dyn BankProviderAdapter>>,
     connections: Arc<dyn BankConnectionStore>,
     accounts: Arc<dyn AccountStore>,
     transactions: Arc<dyn TransactionStore>,
@@ -44,21 +43,52 @@ fn bank_account<'a>(connection: &'a BankConnection, id: &str) -> AppResult<&'a B
         .ok_or_else(|| AppError::new("That account is no longer at this bank."))
 }
 
+fn new_bank_account(connection_id: &str, account: &ReportedBankAccount) -> BankAccount {
+    BankAccount {
+        id: Uuid::new_v4().to_string(),
+        connection_id: connection_id.to_string(),
+        account_id: None,
+        external_id: account.external_id.clone(),
+        name: account.name.clone(),
+        official_name: account.official_name.clone(),
+        mask: account.mask.clone(),
+        kind: account.kind,
+        iso_currency_code: account.iso_currency_code.clone(),
+        import_from: None,
+    }
+}
+
+fn new_connection(id: &str, linked: &LinkedBank) -> BankConnection {
+    BankConnection {
+        id: id.to_string(),
+        provider: linked.provider,
+        external_id: linked.external_id.clone(),
+        institution_id: optional_text(linked.institution_id.as_deref()),
+        institution_name: optional_text(linked.institution_name.as_deref()),
+        status: BankConnectionStatus::Connected,
+        created_at: now_timestamp(),
+        last_synced_at: None,
+        accounts: linked
+            .accounts
+            .iter()
+            .map(|account| new_bank_account(id, account))
+            .collect(),
+    }
+}
+
 fn can_become_account(kind: BankAccountKind) -> bool {
     !matches!(kind, BankAccountKind::Loan | BankAccountKind::Investment)
 }
 
 impl BankService {
     pub fn new(
-        source: Arc<PlaidCredentialSource>,
-        api: Arc<dyn PlaidApi>,
+        providers: Vec<Arc<dyn BankProviderAdapter>>,
         connections: Arc<dyn BankConnectionStore>,
         accounts: Arc<dyn AccountStore>,
         transactions: Arc<dyn TransactionStore>,
-        tokens: Arc<dyn SecretStore>,
     ) -> Self {
         Self {
-            plaid: PlaidBanks::new(source, api, tokens),
+            providers,
             connections,
             accounts,
             transactions,
@@ -70,19 +100,30 @@ impl BankService {
         self.connections.list_bank_connections().await
     }
 
-    pub async fn create_plaid_link_token(&self, client_user_id: &str) -> AppResult<PlaidLinkToken> {
-        self.plaid.create_link_token(client_user_id).await
+    fn provider(&self, kind: BankProviderKind) -> AppResult<&dyn BankProviderAdapter> {
+        self.providers
+            .iter()
+            .find(|provider| provider.kind() == kind)
+            .map(Arc::as_ref)
+            .ok_or_else(|| AppError::internal(format!("no {} provider is set up", kind.as_str())))
     }
 
-    pub async fn connect_plaid_bank(&self, link: &PlaidLinkSuccess) -> AppResult<BankConnection> {
-        let id = Uuid::new_v4().to_string();
-        let new_bank = self.plaid.link_bank(&id, link).await?;
+    pub async fn start_link(&self, kind: BankProviderKind, client_user_id: &str) -> AppResult<BankLinkStart> {
+        self.provider(kind)?.start_link(client_user_id).await
+    }
 
-        if let Err(error) = self.connections.insert_bank_connection(&new_bank.connection).await {
-            self.plaid.forget(new_bank).await;
+    pub async fn connect_bank(&self, link: &BankLinkResult) -> AppResult<BankConnection> {
+        let provider = self.provider(link.kind())?;
+
+        let id = Uuid::new_v4().to_string();
+        let linked = provider.complete_link(&id, link).await?;
+        let connection = new_connection(&id, &linked);
+
+        if let Err(error) = self.connections.insert_bank_connection(&connection).await {
+            provider.discard(&id, &linked).await;
             return Err(error);
         }
-        Ok(new_bank.connection)
+        Ok(connection)
     }
 
     pub async fn update_accounts(&self, connection_id: &str, changes: &BankAccountChanges) -> AppResult<Vec<Account>> {
@@ -235,11 +276,10 @@ impl BankService {
     async fn sync_bank(&self, connection: &BankConnection) -> AppResult<SyncCounts> {
         let cursor = self.connections.find_sync_cursor(&connection.id).await?;
 
-        let fetched = match connection.provider {
-            BankProvider::Plaid { environment } => {
-                self.plaid.sync(&connection.id, environment, cursor.as_deref()).await
-            }
-        };
+        let fetched = self
+            .provider(connection.provider.kind())?
+            .fetch_changes(connection, cursor.as_deref())
+            .await;
         let changes = match fetched {
             Ok(changes) => changes,
             Err(BankSyncError::SignInNeeded) => {
@@ -264,9 +304,7 @@ impl BankService {
             return Err(AppError::new("That bank is no longer connected."));
         };
 
-        let removed_from_provider = match connection.provider {
-            BankProvider::Plaid { environment } => self.plaid.disconnect(&connection.id, environment).await?,
-        };
+        let removed_from_provider = self.provider(connection.provider.kind())?.remove(&connection).await?;
 
         self.connections.delete_bank_connection(&connection.id).await?;
 
@@ -279,16 +317,17 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::clients::plaid::PlaidProduct;
+    use crate::models::BankProvider;
     use crate::models::{
         AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
-        NewAccountFromBank, PlaidCredentialsInput, PlaidEnvironment, TransactionSource, TransactionStatus,
+        NewAccountFromBank, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, TransactionSource,
+        TransactionStatus,
     };
-    use crate::secrets::KeyringSecretStore;
+    use crate::providers::plaid::fake::{api_error, keyring, plaid_transaction, sync_page, FakePlaidApi};
+    use crate::providers::plaid::{PlaidCredentialSource, PlaidError, PlaidProvider, PlaidSettingsService};
     use crate::secrets::SecretKey;
+    use crate::secrets::{KeyringSecretStore, SecretStore};
     use crate::service::dates::days_after;
-    use crate::service::plaid::fake::{api_error, keyring, plaid_transaction, sync_page, FakePlaidApi};
-    use crate::service::PlaidSettingsService;
     use crate::store::{AccountStore, SqliteStore, TransactionStore};
 
     struct Banks {
@@ -307,12 +346,14 @@ mod tests {
 
         Banks {
             service: BankService::new(
-                source.clone(),
-                api.clone(),
+                vec![Arc::new(PlaidProvider::new(
+                    source.clone(),
+                    api.clone(),
+                    secrets.clone(),
+                ))],
                 store.clone(),
                 store.clone(),
                 store.clone(),
-                secrets.clone(),
             ),
             keys: PlaidSettingsService::new(source, api.clone()),
             api,
@@ -335,47 +376,30 @@ mod tests {
         banks
     }
 
-    fn link(public_token: &str) -> PlaidLinkSuccess {
-        PlaidLinkSuccess {
+    fn link(public_token: &str) -> BankLinkResult {
+        BankLinkResult::Plaid(PlaidLinkSuccess {
             public_token: public_token.into(),
             institution_id: Some("ins_109508".into()),
             institution_name: Some("  First Platypus Bank ".into()),
-        }
+        })
     }
 
     #[tokio::test]
-    async fn link_tokens_require_saved_keys() {
-        let Banks { service, .. } = banks().await;
-
-        let error = service.create_plaid_link_token("local").await.unwrap_err();
-
-        assert!(error.message.contains("Add your Plaid keys"));
-    }
-
-    #[tokio::test]
-    async fn creates_link_tokens_with_stored_keys_for_the_given_user() {
+    async fn starts_a_link_with_the_chosen_provider_for_the_given_user() {
         let Banks { service, api, .. } = configured().await;
 
-        let token = service.create_plaid_link_token("local").await.unwrap();
+        let start = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
 
+        let BankLinkStart::Plaid(token) = start;
         assert_eq!(token.link_token, "link-sandbox-token");
-
-        let requests = api.link_requests.lock().unwrap();
-        let (client_id, request) = &requests[0];
-        assert_eq!(client_id, "client");
-        assert_eq!(request.client_user_id, "local");
-        assert_eq!(request.products, vec![PlaidProduct::Transactions]);
-        assert_eq!(request.transactions_days_requested, 730);
-
-        let verified = api.verified_country_codes.lock().unwrap();
-        assert_eq!(verified[0], request.country_codes);
+        assert_eq!(api.link_requests.lock().unwrap()[0].1.client_user_id, "local");
     }
 
     #[tokio::test]
     async fn connecting_a_bank_saves_it_with_its_accounts() {
         let Banks { service, store, .. } = configured().await;
 
-        let connection = service.connect_plaid_bank(&link(" public-sandbox-1 ")).await.unwrap();
+        let connection = service.connect_bank(&link(" public-sandbox-1 ")).await.unwrap();
 
         assert_eq!(connection.external_id, "item-1");
         assert_eq!(
@@ -462,11 +486,7 @@ mod tests {
 
     async fn connected() -> (Banks, BankConnection) {
         let banks = configured().await;
-        let connection = banks
-            .service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap();
+        let connection = banks.service.connect_bank(&link("public-sandbox-1")).await.unwrap();
         (banks, connection)
     }
 
@@ -765,53 +785,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn access_token_goes_to_the_secret_store_under_the_connection() {
-        let Banks {
-            service, api, secrets, ..
-        } = configured().await;
-
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
-
-        let token = secrets
-            .get(&SecretKey::plaid_access_token(&connection.id))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(token.expose(), "access-sandbox-1");
-        assert_eq!(*api.exchanged_public_tokens.lock().unwrap(), ["public-sandbox-1"]);
-    }
-
-    #[tokio::test]
-    async fn connecting_requires_saved_keys_and_a_public_token() {
-        let unconfigured = banks().await;
-        let configured = configured().await;
-
-        let missing_keys = unconfigured
-            .service
-            .connect_plaid_bank(&link("public-sandbox-1"))
-            .await
-            .unwrap_err();
-        let blank_token = configured.service.connect_plaid_bank(&link("  ")).await.unwrap_err();
-
-        assert!(missing_keys.message.contains("Add your Plaid keys"));
-        assert!(blank_token.message.contains("Try connecting again"));
-        assert!(configured.api.exchanged_public_tokens.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn failed_account_fetch_removes_the_plaid_item_and_saves_nothing() {
-        let Banks {
-            service, api, store, ..
-        } = configured().await;
-        api.accounts_fail.store(true, Ordering::SeqCst);
-
-        assert!(service.connect_plaid_bank(&link("public-sandbox-1")).await.is_err());
-
-        assert!(store.list_bank_connections().await.unwrap().is_empty());
-        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
-    }
-
-    #[tokio::test]
     async fn failed_save_removes_the_plaid_item_and_keeps_other_tokens() {
         let Banks {
             service,
@@ -820,10 +793,10 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let first = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let first = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
         api.reuses_item.store(true, Ordering::SeqCst);
 
-        let duplicate = service.connect_plaid_bank(&link("public-sandbox-2")).await;
+        let duplicate = service.connect_bank(&link("public-sandbox-2")).await;
 
         assert!(duplicate.is_err());
         assert!(secrets
@@ -840,7 +813,7 @@ mod tests {
         let Banks { service, .. } = configured().await;
         assert!(service.list_connections().await.unwrap().is_empty());
 
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
 
         assert_eq!(service.list_connections().await.unwrap(), [connection]);
     }
@@ -862,7 +835,7 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
@@ -890,7 +863,7 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
         api.remove_unreachable.store(true, Ordering::SeqCst);
 
         assert!(service.disconnect_bank(&connection.id).await.is_err());
@@ -904,7 +877,7 @@ mod tests {
         let Banks {
             service, api, store, ..
         } = configured().await;
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
         api.remove_finds_no_item.store(true, Ordering::SeqCst);
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
@@ -922,7 +895,7 @@ mod tests {
             secrets,
             store,
         } = configured().await;
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
         keys.clear_credentials().await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
@@ -942,7 +915,7 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service.connect_plaid_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
         keys.save_credentials(&PlaidCredentialsInput {
             client_id: "client".into(),
             secret: "production-secret".into(),
@@ -1195,7 +1168,7 @@ mod tests {
     #[tokio::test]
     async fn a_bank_that_needs_sign_in_is_marked_and_the_others_still_sync() {
         let (Banks { service, api, .. }, first, _) = synced_checking().await;
-        let second = service.connect_plaid_bank(&link("public-sandbox-2")).await.unwrap();
+        let second = service.connect_bank(&link("public-sandbox-2")).await.unwrap();
         service
             .add_accounts(&second.id, &[new_account(&second.accounts[0])])
             .await
@@ -1237,10 +1210,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_sync_keeps_the_cursor_and_reports_the_bank() {
         let (Banks { service, api, .. }, _, _) = synced_checking().await;
-        api.queue_sync(
-            "access-sandbox-1",
-            Err(crate::clients::plaid::PlaidError::Transport("timed out".into())),
-        );
+        api.queue_sync("access-sandbox-1", Err(PlaidError::Transport("timed out".into())));
 
         let failed = service.sync_banks().await.unwrap();
         service.sync_banks().await.unwrap();

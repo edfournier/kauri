@@ -6,7 +6,7 @@ use super::{parsed, SqliteStore};
 use crate::store::{BankConnectionStore, BankLinkUpdate, BankSyncUpdate, ImportedTransaction};
 use crate::{
     AppError, AppResult, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider,
-    PlaidEnvironment,
+    BankProviderKind, PlaidEnvironment,
 };
 
 macro_rules! connection_columns {
@@ -97,14 +97,13 @@ type AccountRow = (
 );
 
 fn provider(name: &str, plaid_environment: Option<&str>) -> AppResult<BankProvider> {
-    match name {
-        "plaid" => {
+    match parsed(name, BankProviderKind::parse, "provider")? {
+        BankProviderKind::Plaid => {
             let environment = plaid_environment.unwrap_or_default();
             Ok(BankProvider::Plaid {
                 environment: parsed(environment, PlaidEnvironment::parse, "plaid_environment")?,
             })
         }
-        _ => Err(AppError::internal(format!("unknown provider value: {name}"))),
     }
 }
 
@@ -227,7 +226,7 @@ impl BankConnectionStore for SqliteStore {
 
         sqlx::query(INSERT_CONNECTION_SQL)
             .bind(&connection.id)
-            .bind(connection.provider.name())
+            .bind(connection.provider.kind().as_str())
             .bind(&connection.external_id)
             .bind(plaid_environment(connection.provider))
             .bind(&connection.institution_id)

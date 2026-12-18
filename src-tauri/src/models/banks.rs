@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::{text_enum, AccountType, PlaidEnvironment};
+use super::{text_enum, AccountType, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -16,15 +16,45 @@ text_enum!(BankConnectionStatus {
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum BankProviderKind {
+    Plaid,
+}
+
+text_enum!(BankProviderKind {
+    Plaid => "plaid",
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum BankProvider {
     Plaid { environment: PlaidEnvironment },
 }
 
 impl BankProvider {
-    pub fn name(self) -> &'static str {
+    pub fn kind(self) -> BankProviderKind {
         match self {
-            Self::Plaid { .. } => "plaid",
+            Self::Plaid { .. } => BankProviderKind::Plaid,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(tag = "provider", content = "link", rename_all = "camelCase")]
+pub enum BankLinkStart {
+    Plaid(PlaidLinkToken),
+}
+
+#[derive(Clone, Deserialize, Type)]
+#[serde(tag = "provider", content = "link", rename_all = "camelCase")]
+pub enum BankLinkResult {
+    Plaid(PlaidLinkSuccess),
+}
+
+impl BankLinkResult {
+    pub fn kind(&self) -> BankProviderKind {
+        match self {
+            Self::Plaid(_) => BankProviderKind::Plaid,
         }
     }
 }
