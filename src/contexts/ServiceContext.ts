@@ -16,6 +16,7 @@ import type {
     PlaidLinkSuccess,
     PlaidLinkToken,
     PlaidSettings,
+    TransactionClassification,
 } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
 
@@ -38,7 +39,10 @@ export interface TransactionService {
     listTransactions(filters: TransactionFilters): Promise<FinanceTransaction[]>;
     listTransactionsForYear(year: number): Promise<FinanceTransaction[]>;
     createTransaction(transaction: NewTransaction): Promise<FinanceTransaction>;
-    updateTransactionCategory(transactionId: string, categoryId?: string): Promise<FinanceTransaction>;
+    classifyTransaction(transactionId: string, classification: TransactionClassification): Promise<FinanceTransaction>;
+    listTransferCandidates(transactionId: string): Promise<FinanceTransaction[]>;
+    linkTransfer(transactionId: string, counterpartId: string): Promise<FinanceTransaction>;
+    unlinkTransfer(transactionId: string): Promise<FinanceTransaction>;
 }
 
 export interface BudgetService {

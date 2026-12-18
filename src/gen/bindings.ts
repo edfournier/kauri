@@ -18,7 +18,10 @@ export const commands = {
 	listTransactions: (query: TransactionQuery, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions", { query }, options),
 	listTransactionsForYear: (year: number, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions_for_year", { year }, options),
 	createTransaction: (transaction: NewTransaction, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("create_transaction", { transaction }, options),
-	updateTransactionCategory: (transactionId: string, categoryId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("update_transaction_category", { transactionId, categoryId }, options),
+	classifyTransaction: (transactionId: string, classification: TransactionClassification, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("classify_transaction", { transactionId, classification }, options),
+	listTransferCandidates: (transactionId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transfer_candidates", { transactionId }, options),
+	linkTransfer: (transactionId: string, counterpartId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("link_transfer", { transactionId, counterpartId }, options),
+	unlinkTransfer: (transactionId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("unlink_transfer", { transactionId }, options),
 	getPlaidSettings: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("get_plaid_settings", undefined, options),
 	savePlaidCredentials: (credentials: PlaidCredentialsInput, options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("save_plaid_credentials", { credentials }, options),
 	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
@@ -131,6 +134,10 @@ export type BudgetCategoryUpdate = {
 	name: string,
 };
 
+export type CategoryChoice = {
+	categoryId: string,
+};
+
 export type CategoryKind = "expense" | "income";
 
 export type ExistingAccountForBank = {
@@ -148,6 +155,8 @@ export type FinanceTransaction = {
 	categoryHint?: string | null,
 	accountId: string,
 	source: TransactionSource,
+	transfer: boolean,
+	transferCounterpart?: TransferCounterpart | null,
 };
 
 export type MonthlyPlan = {
@@ -170,7 +179,7 @@ export type NewTransaction = {
 	merchant?: string | null,
 	amountCents: number,
 	status: TransactionStatus,
-	categoryId?: string | null,
+	classification: TransactionClassification,
 	categoryHint?: string | null,
 	accountId: string,
 };
@@ -200,6 +209,10 @@ export type PlaidSettings = {
 	clientIdHint?: string | null,
 };
 
+export type TransactionClassification = { kind: "uncategorized" } | {
+	kind: "category",
+} & CategoryChoice | { kind: "transfer" };
+
 export type TransactionDirection = "in" | "out";
 
 export type TransactionQuery = {
@@ -213,3 +226,8 @@ export type TransactionQuery = {
 export type TransactionSource = "manual" | "plaid" | "demo";
 
 export type TransactionStatus = "posted" | "pending";
+
+export type TransferCounterpart = {
+	transactionId: string,
+	accountId: string,
+};

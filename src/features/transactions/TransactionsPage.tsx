@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Toast } from "../../components/ui/Toast";
 import type { Notice } from "../../domain/notices";
-import type { NewTransaction } from "../../gen/bindings";
+import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
 import { syncNotice } from "../../domain/banks";
 import { useBankMutations } from "../../hooks/use-banks";
@@ -11,6 +11,7 @@ import { useTransactionMutations, useTransactions } from "../../hooks/use-transa
 import { useTransactionStore } from "./transaction-store";
 import { TransactionDialog } from "./TransactionDialog";
 import { TransactionTable } from "./TransactionTable";
+import { TransferLinkDialog } from "./TransferLinkDialog";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
 import { FilterPanel } from "../../components/ui/FilterPanel";
@@ -42,6 +43,7 @@ export function TransactionsPage() {
     const setCategoryId = useTransactionStore((state) => state.setCategoryId);
 
     const [dialogOpen, setDialogOpen] = useState(false);
+    const [linking, setLinking] = useState<FinanceTransaction>();
     const [toast, setToast] = useState<Notice>();
 
     const filters: TransactionFilters = {
@@ -70,6 +72,29 @@ export function TransactionsPage() {
         });
     }
 
+    function openTransferLink(transaction: FinanceTransaction) {
+        mutations.linkTransfer.reset();
+        setLinking(transaction);
+    }
+
+    function linkTransfer(transactionId: string, counterpartId: string) {
+        mutations.linkTransfer.mutate(
+            { transactionId, counterpartId },
+            {
+                onSuccess: () => {
+                    setLinking(undefined);
+                    setToast({ message: "Transfer linked" });
+                },
+            },
+        );
+    }
+
+    function unlinkTransfer(transactionId: string) {
+        mutations.unlinkTransfer.mutate(transactionId, {
+            onSuccess: () => setToast({ message: "Transfer unlinked" }),
+        });
+    }
+
     function syncTransactions() {
         sync.mutate(undefined, {
             onSuccess: (result) => setToast(syncNotice(result)),
@@ -81,7 +106,8 @@ export function TransactionsPage() {
         categoriesQuery.error ??
         accountsQuery.error ??
         mutations.create.error ??
-        mutations.updateCategory.error ??
+        mutations.classify.error ??
+        mutations.unlinkTransfer.error ??
         sync.error;
 
     return (
@@ -189,17 +215,18 @@ export function TransactionsPage() {
                     accounts={accounts}
                     transactions={transactions.data ?? []}
                     categories={categories}
-                    savingCategoryId={
-                        mutations.updateCategory.isPending
-                            ? mutations.updateCategory.variables?.transactionId
-                            : undefined
+                    savingId={
+                        mutations.classify.isPending
+                            ? mutations.classify.variables?.transactionId
+                            : mutations.unlinkTransfer.isPending
+                              ? mutations.unlinkTransfer.variables
+                              : undefined
                     }
-                    onCategoryChange={(transactionId, nextCategoryId) =>
-                        mutations.updateCategory.mutate({
-                            transactionId,
-                            categoryId: nextCategoryId,
-                        })
+                    onClassify={(transactionId, classification) =>
+                        mutations.classify.mutate({ transactionId, classification })
                     }
+                    onLinkTransfer={openTransferLink}
+                    onUnlinkTransfer={unlinkTransfer}
                 />
             )}
             <div className="mt-3 text-right text-xs text-stone-400">{transactions.data?.length ?? 0} transactions</div>
@@ -210,6 +237,17 @@ export function TransactionsPage() {
                     categories={categories}
                     onClose={() => setDialogOpen(false)}
                     onSave={addTransaction}
+                />
+            )}
+            {linking && (
+                <TransferLinkDialog
+                    transaction={linking}
+                    accounts={accounts}
+                    categories={categories}
+                    linking={mutations.linkTransfer.isPending}
+                    error={mutations.linkTransfer.error}
+                    onLink={(counterpartId) => linkTransfer(linking.id, counterpartId)}
+                    onClose={() => setLinking(undefined)}
                 />
             )}
             {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}

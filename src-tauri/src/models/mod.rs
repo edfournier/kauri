@@ -13,7 +13,8 @@ pub use banks::{
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};
 pub use plaid::{PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken, PlaidSettings};
 pub use transactions::{
-    FinanceTransaction, NewTransaction, TransactionDirection, TransactionQuery, TransactionSource, TransactionStatus,
+    CategoryChoice, FinanceTransaction, NewTransaction, TransactionClassification, TransactionDirection,
+    TransactionQuery, TransactionSource, TransactionStatus, TransferCounterpart,
 };
 
 pub const MAX_SAFE_CENTS: i64 = 9_007_199_254_740_991;

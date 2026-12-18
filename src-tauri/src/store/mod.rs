@@ -120,11 +120,16 @@ pub trait TransactionStore: Send + Sync {
         from: &str,
     ) -> AppResult<Vec<MatchCandidate>>;
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()>;
-    async fn set_transaction_category(
+    async fn set_transaction_classification(
         &self,
         id: &str,
         category_id: Option<&str>,
+        transfer: bool,
     ) -> AppResult<Option<FinanceTransaction>>;
+    async fn list_transfer_candidates(&self, account_id: &str, amount_cents: i64)
+        -> AppResult<Vec<FinanceTransaction>>;
+    async fn link_transfer(&self, id: &str, counterpart_id: &str) -> AppResult<bool>;
+    async fn unlink_transfer(&self, id: &str) -> AppResult<bool>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

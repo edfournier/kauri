@@ -1,4 +1,11 @@
-import type { BudgetCategory, CategoryKind, TransactionDirection, TransactionSource } from "../gen/bindings";
+import type {
+    BudgetCategory,
+    CategoryKind,
+    FinanceTransaction,
+    TransactionClassification,
+    TransactionDirection,
+    TransactionSource,
+} from "../gen/bindings";
 
 export type TransactionFilters = {
     month: string;
@@ -10,6 +17,28 @@ export type TransactionFilters = {
 
 export function directionOf(amountCents: number): TransactionDirection {
     return amountCents > 0 ? "in" : "out";
+}
+
+export function classificationOf(transaction: FinanceTransaction): TransactionClassification {
+    if (transaction.transfer) {
+        return { kind: "transfer" };
+    }
+    return transaction.categoryId
+        ? { kind: "category", categoryId: transaction.categoryId }
+        : { kind: "uncategorized" };
+}
+
+export function withClassification(
+    transaction: FinanceTransaction,
+    classification: TransactionClassification,
+): FinanceTransaction {
+    const transfer = classification.kind === "transfer";
+    return {
+        ...transaction,
+        categoryId: classification.kind === "category" ? classification.categoryId : undefined,
+        transfer,
+        transferCounterpart: transfer ? transaction.transferCounterpart : undefined,
+    };
 }
 
 export type CategoryGroup = {
@@ -38,6 +67,14 @@ export function formatMoney(cents: number): string {
 
 export function formatSignedMoney(cents: number): string {
     return `${cents > 0 ? "+" : "-"}${formatMoney(Math.abs(cents))}`;
+}
+
+export function displayDate(value: string): string {
+    return new Date(`${value}T12:00:00`).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+    });
 }
 
 export function today(): string {

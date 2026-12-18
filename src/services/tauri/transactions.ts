@@ -1,6 +1,6 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
 import type { TransactionFilters } from "../../domain/transactions";
-import type { NewTransaction } from "../../gen/bindings";
+import type { NewTransaction, TransactionClassification } from "../../gen/bindings";
 import { commands } from "../../gen/bindings";
 import { call } from "./invoke";
 
@@ -25,7 +25,19 @@ export class TauriTransactionService implements TransactionService {
         return call(commands.createTransaction(transaction));
     }
 
-    updateTransactionCategory(transactionId: string, categoryId?: string) {
-        return call(commands.updateTransactionCategory(transactionId, categoryId ?? null));
+    classifyTransaction(transactionId: string, classification: TransactionClassification) {
+        return call(commands.classifyTransaction(transactionId, classification));
+    }
+
+    listTransferCandidates(transactionId: string) {
+        return call(commands.listTransferCandidates(transactionId));
+    }
+
+    linkTransfer(transactionId: string, counterpartId: string) {
+        return call(commands.linkTransfer(transactionId, counterpartId));
+    }
+
+    unlinkTransfer(transactionId: string) {
+        return call(commands.unlinkTransfer(transactionId));
     }
 }

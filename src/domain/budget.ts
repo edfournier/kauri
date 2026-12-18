@@ -59,6 +59,10 @@ function section(
     let uncategorizedCents = 0;
 
     for (const transaction of transactions) {
+        if (transaction.transfer) {
+            continue;
+        }
+
         const effect = budgetEffect(transaction, categoryKinds);
         if (effect.section !== kind) {
             continue;

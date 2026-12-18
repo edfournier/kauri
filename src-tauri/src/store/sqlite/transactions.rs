@@ -4,18 +4,26 @@ use super::{parsed, SqliteStore};
 use crate::store::{ImportedTransaction, MatchCandidate, TransactionStore};
 use crate::{
     AppResult, FinanceTransaction, TransactionDirection, TransactionQuery, TransactionSource, TransactionStatus,
+    TransferCounterpart,
 };
 
 macro_rules! columns {
     () => {
-        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.status, t.category_id, t.category_hint, t.account_id, t.source"
+        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.status, t.category_id, t.category_hint, t.account_id, t.source, t.transfer, p.id, p.account_id"
+    };
+}
+
+macro_rules! from_transactions {
+    () => {
+        " FROM transactions t LEFT JOIN transactions p ON p.id = t.transfer_counterpart_id"
     };
 }
 
 const LIST_MONTH_SQL: &str = concat!(
     "SELECT ",
     columns!(),
-    " FROM transactions t
+    from_transactions!(),
+    "
       LEFT JOIN categories c ON c.id = t.category_id
       JOIN accounts a ON a.id = t.account_id
       WHERE t.date >= ?1 AND t.date < ?1 || '~'
@@ -31,12 +39,37 @@ const LIST_MONTH_SQL: &str = concat!(
 const LIST_YEAR_SQL: &str = concat!(
     "SELECT ",
     columns!(),
-    " FROM transactions t
+    from_transactions!(),
+    "
       WHERE t.date >= ?1 AND t.date < ?1 || '~'
       ORDER BY t.date DESC, t.rowid DESC"
 );
 
-const GET_SQL: &str = concat!("SELECT ", columns!(), " FROM transactions t WHERE t.id = ?1");
+const GET_SQL: &str = concat!("SELECT ", columns!(), from_transactions!(), " WHERE t.id = ?1");
+
+const LIST_TRANSFER_CANDIDATES_SQL: &str = concat!(
+    "SELECT ",
+    columns!(),
+    from_transactions!(),
+    " WHERE t.account_id <> ?1 AND t.amount_cents = ?2 AND t.transfer_counterpart_id IS NULL"
+);
+
+const CLEAR_COUNTERPART_SQL: &str =
+    "UPDATE transactions SET transfer_counterpart_id = NULL WHERE transfer_counterpart_id = ?1";
+
+const SET_CLASSIFICATION_SQL: &str = "UPDATE transactions
+     SET category_id = ?1, transfer = ?2, transfer_counterpart_id = CASE WHEN ?2 THEN transfer_counterpart_id END
+     WHERE id = ?3";
+
+const COUNT_UNLINKED_SQL: &str =
+    "SELECT count(*) FROM transactions WHERE id IN (?1, ?2) AND transfer_counterpart_id IS NULL";
+
+const LINK_TRANSFER_SQL: &str = "UPDATE transactions
+     SET transfer = 1, category_id = NULL, transfer_counterpart_id = ?2
+     WHERE id = ?1";
+
+const UNLINK_TRANSFER_SQL: &str = "UPDATE transactions SET transfer_counterpart_id = NULL
+     WHERE transfer_counterpart_id IS NOT NULL AND (id = ?1 OR transfer_counterpart_id = ?1)";
 
 const LIST_IMPORTED_SQL: &str = "SELECT t.id, t.account_id, t.bank_account_id, t.external_id, t.date, t.description,
             t.merchant, t.amount_cents, t.status, t.source, t.matched
@@ -69,6 +102,9 @@ type TransactionRow = (
     Option<String>,
     String,
     String,
+    bool,
+    Option<String>,
+    Option<String>,
 );
 
 fn direction_str(direction: TransactionDirection) -> &'static str {
@@ -79,7 +115,28 @@ fn direction_str(direction: TransactionDirection) -> &'static str {
 }
 
 fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
-    let (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_id, source) = row;
+    let (
+        id,
+        date,
+        description,
+        merchant,
+        amount_cents,
+        status,
+        category_id,
+        category_hint,
+        account_id,
+        source,
+        transfer,
+        counterpart_id,
+        counterpart_account_id,
+    ) = row;
+    let transfer_counterpart = counterpart_id
+        .zip(counterpart_account_id)
+        .map(|(transaction_id, account_id)| TransferCounterpart {
+            transaction_id,
+            account_id,
+        });
+
     Ok(FinanceTransaction {
         id,
         date,
@@ -91,6 +148,8 @@ fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
         category_hint,
         account_id,
         source: parsed(&source, TransactionSource::parse, "source")?,
+        transfer,
+        transfer_counterpart,
     })
 }
 
@@ -196,8 +255,9 @@ impl TransactionStore for SqliteStore {
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {
         sqlx::query(
             "INSERT INTO transactions
-                (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_id, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                (id, date, description, merchant, amount_cents, status, category_id, category_hint, account_id, source,
+                 transfer)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )
         .bind(&transaction.id)
         .bind(&transaction.date)
@@ -209,27 +269,79 @@ impl TransactionStore for SqliteStore {
         .bind(&transaction.category_hint)
         .bind(&transaction.account_id)
         .bind(transaction.source.as_str())
+        .bind(transaction.transfer)
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
-    async fn set_transaction_category(
+    async fn set_transaction_classification(
         &self,
         id: &str,
         category_id: Option<&str>,
+        transfer: bool,
     ) -> AppResult<Option<FinanceTransaction>> {
-        let updated = sqlx::query("UPDATE transactions SET category_id = ?1 WHERE id = ?2")
+        let mut tx = self.pool.begin().await?;
+
+        if !transfer {
+            sqlx::query(CLEAR_COUNTERPART_SQL).bind(id).execute(&mut *tx).await?;
+        }
+
+        let updated = sqlx::query(SET_CLASSIFICATION_SQL)
             .bind(category_id)
+            .bind(transfer)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
 
         if updated.rows_affected() == 0 {
             return Ok(None);
         }
 
+        tx.commit().await?;
         self.find_transaction(id).await
+    }
+
+    async fn list_transfer_candidates(
+        &self,
+        account_id: &str,
+        amount_cents: i64,
+    ) -> AppResult<Vec<FinanceTransaction>> {
+        let rows = sqlx::query_as::<_, TransactionRow>(LIST_TRANSFER_CANDIDATES_SQL)
+            .bind(account_id)
+            .bind(amount_cents)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(transaction).collect()
+    }
+
+    async fn link_transfer(&self, id: &str, counterpart_id: &str) -> AppResult<bool> {
+        let mut tx = self.pool.begin().await?;
+
+        let unlinked = sqlx::query_scalar::<_, i64>(COUNT_UNLINKED_SQL)
+            .bind(id)
+            .bind(counterpart_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if id == counterpart_id || unlinked != 2 {
+            return Ok(false);
+        }
+
+        for (from, to) in [(id, counterpart_id), (counterpart_id, id)] {
+            sqlx::query(LINK_TRANSFER_SQL)
+                .bind(from)
+                .bind(to)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn unlink_transfer(&self, id: &str) -> AppResult<bool> {
+        let unlinked = sqlx::query(UNLINK_TRANSFER_SQL).bind(id).execute(&self.pool).await?;
+        Ok(unlinked.rows_affected() > 0)
     }
 }
 
@@ -251,6 +363,8 @@ mod tests {
             category_hint: None,
             account_id: "wallet".into(),
             source: TransactionSource::Manual,
+            transfer: false,
+            transfer_counterpart: None,
         }
     }
 
@@ -370,12 +484,16 @@ mod tests {
         let store = seeded_store().await;
 
         let updated = store
-            .set_transaction_category("2", Some("groceries"))
+            .set_transaction_classification("2", Some("groceries"), false)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(updated.category_id.as_deref(), Some("groceries"));
-        assert!(store.set_transaction_category("missing", None).await.unwrap().is_none());
+        assert!(store
+            .set_transaction_classification("missing", None, false)
+            .await
+            .unwrap()
+            .is_none());
 
         store.delete_category("groceries").await.unwrap();
         let listed = store.list_transactions(&query("2026-12", "")).await.unwrap();
@@ -402,5 +520,118 @@ mod tests {
         assert_eq!(newest.as_deref(), Some("2026-12-10"));
         assert_eq!(before_a_later_one.as_deref(), Some("2026-12-03"));
         assert_eq!(none, None);
+    }
+
+    async fn with_a_second_account() -> SqliteStore {
+        let store = seeded_store().await;
+        store
+            .insert_account(&Account {
+                id: "visa".into(),
+                name: "Visa".into(),
+                account_type: AccountType::CreditCard,
+                link: None,
+            })
+            .await
+            .unwrap();
+
+        let mut payment = transaction("payment", "2026-12-12", "Card payment", None);
+        payment.account_id = "visa".into();
+        payment.amount_cents = 1_250;
+        store.insert_transaction(&payment).await.unwrap();
+        store
+    }
+
+    async fn counterpart_of(store: &SqliteStore, id: &str) -> Option<String> {
+        let transaction = store.find_transaction(id).await.unwrap().unwrap();
+        transaction
+            .transfer_counterpart
+            .map(|counterpart| counterpart.transaction_id)
+    }
+
+    #[tokio::test]
+    async fn a_transfer_cannot_have_a_category() {
+        let store = seeded_store().await;
+
+        let mut categorized_transfer = transaction("4", "2026-12-12", "Transfer", Some("groceries"));
+        categorized_transfer.transfer = true;
+        assert!(store.insert_transaction(&categorized_transfer).await.is_err());
+        assert!(store
+            .set_transaction_classification("1", Some("groceries"), true)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn links_both_sides_once_and_lists_them_with_the_other_account() {
+        let store = with_a_second_account().await;
+
+        assert!(store.link_transfer("2", "payment").await.unwrap());
+        assert!(!store.link_transfer("1", "payment").await.unwrap());
+
+        let linked = store.find_transaction("2").await.unwrap().unwrap();
+        assert!(linked.transfer);
+        assert_eq!(
+            linked.transfer_counterpart,
+            Some(TransferCounterpart {
+                transaction_id: "payment".into(),
+                account_id: "visa".into(),
+            })
+        );
+        assert_eq!(counterpart_of(&store, "payment").await.as_deref(), Some("2"));
+        assert_eq!(counterpart_of(&store, "1").await, None);
+
+        let listed = store.list_transactions(&query("2026-12", "")).await.unwrap();
+        let payment = listed.iter().find(|transaction| transaction.id == "payment").unwrap();
+        assert_eq!(payment.transfer_counterpart.as_ref().unwrap().account_id, "wallet");
+    }
+
+    #[tokio::test]
+    async fn linking_clears_the_category_and_a_category_unlinks_both_sides() {
+        let store = with_a_second_account().await;
+
+        assert!(store.link_transfer("1", "payment").await.unwrap());
+        let linked = store.find_transaction("1").await.unwrap().unwrap();
+        assert_eq!(linked.category_id, None);
+
+        store
+            .set_transaction_classification("1", Some("groceries"), false)
+            .await
+            .unwrap();
+        assert_eq!(counterpart_of(&store, "1").await, None);
+        assert_eq!(counterpart_of(&store, "payment").await, None);
+        assert!(store.find_transaction("payment").await.unwrap().unwrap().transfer);
+    }
+
+    #[tokio::test]
+    async fn unlinking_or_deleting_one_side_leaves_the_other_as_a_one_sided_transfer() {
+        let store = with_a_second_account().await;
+
+        store.link_transfer("2", "payment").await.unwrap();
+        assert!(store.unlink_transfer("payment").await.unwrap());
+        assert!(!store.unlink_transfer("payment").await.unwrap());
+        assert_eq!(counterpart_of(&store, "2").await, None);
+
+        store.link_transfer("2", "payment").await.unwrap();
+        store.delete_account("wallet").await.unwrap();
+        let left = store.find_transaction("payment").await.unwrap().unwrap();
+        assert!(left.transfer);
+        assert_eq!(left.transfer_counterpart, None);
+    }
+
+    #[tokio::test]
+    async fn lists_unlinked_transfer_candidates_in_other_accounts() {
+        let store = with_a_second_account().await;
+
+        let candidates = store.list_transfer_candidates("visa", -1_250).await.unwrap();
+        let ids: Vec<_> = candidates.iter().map(|transaction| transaction.id.as_str()).collect();
+        assert_eq!(ids.len(), 3);
+        assert!(store
+            .list_transfer_candidates("wallet", -1_250)
+            .await
+            .unwrap()
+            .is_empty());
+
+        store.link_transfer("2", "payment").await.unwrap();
+        assert_eq!(store.list_transfer_candidates("visa", -1_250).await.unwrap().len(), 2);
     }
 }

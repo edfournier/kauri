@@ -1,7 +1,7 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
-import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
+import type { FinanceTransaction, NewTransaction, TransactionClassification } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
-import { directionOf } from "../../domain/transactions";
+import { directionOf, withClassification } from "../../domain/transactions";
 import { accounts } from "./accounts";
 import { categories } from "./budget";
 
@@ -10,8 +10,12 @@ function exampleDate(day: number): string {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+const transferCandidateLimit = 20;
+
+type Example = Omit<FinanceTransaction, "transfer"> & { transfer?: boolean };
+
 function makeExamples(): FinanceTransaction[] {
-    return [
+    const examples: Example[] = [
         {
             id: "demo-1",
             date: exampleDate(27),
@@ -120,7 +124,53 @@ function makeExamples(): FinanceTransaction[] {
             accountId: "visa",
             source: "demo",
         },
+        {
+            id: "demo-11",
+            date: exampleDate(10),
+            description: "Visa card payment",
+            amountCents: -50000,
+            status: "posted",
+            accountId: "checking",
+            source: "demo",
+            transfer: true,
+            transferCounterpart: { transactionId: "demo-12", accountId: "visa" },
+        },
+        {
+            id: "demo-12",
+            date: exampleDate(11),
+            description: "Payment received",
+            amountCents: 50000,
+            status: "posted",
+            accountId: "visa",
+            source: "demo",
+            transfer: true,
+            transferCounterpart: { transactionId: "demo-11", accountId: "checking" },
+        },
+        {
+            id: "demo-13",
+            date: exampleDate(6),
+            description: "ATM withdrawal",
+            amountCents: -10000,
+            status: "posted",
+            accountId: "checking",
+            source: "demo",
+            transfer: true,
+        },
+        {
+            id: "demo-14",
+            date: exampleDate(6),
+            description: "Cash from ATM",
+            amountCents: 10000,
+            status: "posted",
+            accountId: "wallet",
+            source: "demo",
+        },
     ];
+    return examples.map((example) => ({ ...example, transfer: example.transfer ?? false }));
+}
+
+function daysApart(first: string, second: string) {
+    return Math.abs(Date.parse(first) - Date.parse(second)) / 86_400_000;
 }
 
 function assertCategoryExists(categoryId: string) {
@@ -155,7 +205,13 @@ export class StubTransactionService implements TransactionService {
     }
 
     removeAccountTransactions(accountId: string) {
-        this.transactions = this.transactions.filter((transaction) => transaction.accountId !== accountId);
+        this.transactions = this.transactions
+            .filter((transaction) => transaction.accountId !== accountId)
+            .map((transaction) =>
+                transaction.transferCounterpart?.accountId === accountId
+                    ? { ...transaction, transferCounterpart: undefined }
+                    : transaction,
+            );
     }
 
     async listTransactionsForYear(year: number) {
@@ -173,30 +229,106 @@ export class StubTransactionService implements TransactionService {
         if (!accounts.some((account) => account.id === input.accountId)) {
             throw new Error("Choose an account.");
         }
-        if (input.categoryId) {
-            assertCategoryExists(input.categoryId);
+        if (input.classification.kind === "category") {
+            assertCategoryExists(input.classification.categoryId);
         }
 
-        const transaction: FinanceTransaction = {
-            ...input,
-            id: crypto.randomUUID(),
-            source: "manual",
-        };
+        const { classification, ...details } = input;
+        const transaction = withClassification(
+            { ...details, id: crypto.randomUUID(), source: "manual", transfer: false },
+            classification,
+        );
         this.transactions = [transaction, ...this.transactions];
         return transaction;
     }
 
-    async updateTransactionCategory(transactionId: string, categoryId?: string) {
+    async classifyTransaction(transactionId: string, classification: TransactionClassification) {
         await pause();
-        const index = this.transactions.findIndex((transaction) => transaction.id === transactionId);
-        if (index < 0) {
-            throw new Error("Transaction not found");
+        const transaction = this.find(transactionId);
+        if (classification.kind === "category") {
+            assertCategoryExists(classification.categoryId);
         }
-        if (categoryId) {
-            assertCategoryExists(categoryId);
+
+        const updated = withClassification(transaction, classification);
+        if (transaction.transferCounterpart && !updated.transferCounterpart) {
+            this.clearCounterpart(transaction.transferCounterpart.transactionId);
         }
-        const updated = { ...this.transactions[index], categoryId };
-        this.transactions = this.transactions.map((transaction, i) => (i === index ? updated : transaction));
+        this.replace(updated);
         return updated;
+    }
+
+    async listTransferCandidates(transactionId: string) {
+        await pause();
+        const transaction = this.find(transactionId);
+        return this.transactions
+            .filter(
+                (candidate) =>
+                    candidate.accountId !== transaction.accountId &&
+                    candidate.amountCents === -transaction.amountCents &&
+                    !candidate.transferCounterpart,
+            )
+            .sort(
+                (a, b) =>
+                    daysApart(a.date, transaction.date) - daysApart(b.date, transaction.date) ||
+                    a.id.localeCompare(b.id),
+            )
+            .slice(0, transferCandidateLimit);
+    }
+
+    async linkTransfer(transactionId: string, counterpartId: string) {
+        await pause();
+        const transaction = this.find(transactionId);
+        const counterpart = this.find(counterpartId);
+        if (transaction.accountId === counterpart.accountId) {
+            throw new Error("Choose a transaction in another account.");
+        }
+        if (transaction.amountCents !== -counterpart.amountCents) {
+            throw new Error("The other side of a transfer must have the opposite amount.");
+        }
+        if (transaction.transferCounterpart || counterpart.transferCounterpart) {
+            throw new Error("One of these transactions is already linked to another transfer.");
+        }
+
+        const link = (from: FinanceTransaction, to: FinanceTransaction): FinanceTransaction => ({
+            ...from,
+            categoryId: undefined,
+            transfer: true,
+            transferCounterpart: { transactionId: to.id, accountId: to.accountId },
+        });
+        const linked = link(transaction, counterpart);
+        this.replace(linked);
+        this.replace(link(counterpart, transaction));
+        return linked;
+    }
+
+    async unlinkTransfer(transactionId: string) {
+        await pause();
+        const transaction = this.find(transactionId);
+        if (!transaction.transferCounterpart) {
+            throw new Error("This transfer isn't linked to another transaction.");
+        }
+
+        this.clearCounterpart(transaction.transferCounterpart.transactionId);
+        const unlinked = { ...transaction, transferCounterpart: undefined };
+        this.replace(unlinked);
+        return unlinked;
+    }
+
+    private find(transactionId: string) {
+        const transaction = this.transactions.find((candidate) => candidate.id === transactionId);
+        if (!transaction) {
+            throw new Error("Transaction not found.");
+        }
+        return transaction;
+    }
+
+    private replace(updated: FinanceTransaction) {
+        this.transactions = this.transactions.map((transaction) =>
+            transaction.id === updated.id ? updated : transaction,
+        );
+    }
+
+    private clearCounterpart(transactionId: string) {
+        this.replace({ ...this.find(transactionId), transferCounterpart: undefined });
     }
 }
