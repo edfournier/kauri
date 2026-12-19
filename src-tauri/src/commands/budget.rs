@@ -50,3 +50,19 @@ pub async fn set_category_plan(
 ) -> AppResult<()> {
     service.set_category_plan(&month, &category_id, amount_cents).await
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_latest_planned_month(service: State<'_, BudgetService>, before: String) -> AppResult<Option<String>> {
+    service.latest_planned_month(&before).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_monthly_plan(
+    service: State<'_, BudgetService>,
+    from_month: String,
+    to_month: String,
+) -> AppResult<MonthlyPlan> {
+    service.copy_monthly_plan(&from_month, &to_month).await
+}

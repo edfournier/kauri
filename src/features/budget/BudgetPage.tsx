@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ListChecks } from "lucide-react";
+import { Copy, ListChecks } from "lucide-react";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -7,12 +7,12 @@ import { MonthSwitcher } from "../../components/ui/MonthSwitcher";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { Toast } from "../../components/ui/Toast";
-import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budget";
-import { currentMonth } from "../../domain/transactions";
+import { calculateBudgetSummary, emptyMonthlyPlan, hasPlannedAmounts } from "../../domain/budget";
+import { currentMonth, monthLabel } from "../../domain/transactions";
 import type { CategoryKind } from "../../gen/bindings";
 import { useCategories, useCategoryMutations } from "../../hooks/use-categories";
 import type { CategoryChanges } from "../../hooks/use-categories";
-import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budget";
+import { useBudgetMutations, useLatestPlannedMonth, useMonthlyPlan } from "../../hooks/use-budget";
 import { useTransactions } from "../../hooks/use-transactions";
 import { BudgetOverview } from "./BudgetOverview";
 import { MonthlyBudgetTable } from "./MonthlyBudgetTable";
@@ -26,6 +26,7 @@ export function BudgetPage() {
 
     const categories = useCategories();
     const monthlyPlan = useMonthlyPlan(month);
+    const latestPlannedMonth = useLatestPlannedMonth(month);
     const transactions = useTransactions({ month, query: "", direction: "all", source: "all", categoryId: "all" });
     const budgetMutations = useBudgetMutations();
     const categoryMutations = useCategoryMutations();
@@ -44,6 +45,13 @@ export function BudgetPage() {
         budgetMutations.setCategoryPlan.mutate({ month, categoryId, amountCents });
     }
 
+    function copyMonthlyPlan(fromMonth: string) {
+        budgetMutations.copyMonthlyPlan.mutate(
+            { fromMonth, toMonth: month },
+            { onSuccess: () => setToast(`Copied ${monthLabel(fromMonth)} plan`) },
+        );
+    }
+
     function saveCategoryChanges(changes: CategoryChanges) {
         categoryMutations.saveChanges.mutate(changes, {
             onSuccess: () => {
@@ -58,9 +66,20 @@ export function BudgetPage() {
         categoryMutations.saveChanges.reset();
     }
 
-    const error = categories.error ?? monthlyPlan.error ?? transactions.error ?? budgetMutations.setCategoryPlan.error;
+    const error =
+        categories.error ??
+        monthlyPlan.error ??
+        transactions.error ??
+        budgetMutations.setCategoryPlan.error ??
+        budgetMutations.copyMonthlyPlan.error;
+
+    const copySource =
+        !monthlyPlan.isPlaceholderData && monthlyPlan.data && !hasPlannedAmounts(monthlyPlan.data)
+            ? latestPlannedMonth.data
+            : undefined;
 
     const isLoading = categories.isPending || monthlyPlan.isPending || transactions.isPending;
+    const switchingMonth = monthlyPlan.isPlaceholderData || transactions.isPlaceholderData;
 
     return (
         <Page
@@ -100,8 +119,19 @@ export function BudgetPage() {
                     summary={monthlySummary}
                     kind={kind}
                     onKindChange={setKind}
-                    saving={budgetMutations.setCategoryPlan.isPending}
+                    saving={budgetMutations.setCategoryPlan.isPending || switchingMonth}
                     onCategoryPlanChange={saveCategoryPlan}
+                    actions={
+                        copySource && (
+                            <Button
+                                icon={Copy}
+                                onClick={() => copyMonthlyPlan(copySource)}
+                                disabled={budgetMutations.copyMonthlyPlan.isPending}
+                            >
+                                Copy last plan
+                            </Button>
+                        )
+                    }
                 />
             )}
             {categoryManagerOpen && (

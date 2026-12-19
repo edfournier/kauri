@@ -93,6 +93,11 @@ export function shiftMonth(month: string, delta: number): string {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+export function monthLabel(month: string): string {
+    const [year, monthNumber] = month.split("-").map(Number);
+    return new Date(year, monthNumber - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+
 export type DateGroup = {
     date: string;
     transactions: FinanceTransaction[];

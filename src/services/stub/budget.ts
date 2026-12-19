@@ -1,4 +1,5 @@
 import type { BudgetService } from "../../contexts/ServiceContext";
+import { hasPlannedAmounts } from "../../domain/budget";
 import type { BudgetCategory, BudgetCategoryUpdate, MonthlyPlan, NewBudgetCategory } from "../../gen/bindings";
 
 export const categories: BudgetCategory[] = [
@@ -116,5 +117,37 @@ export class StubBudgetService implements BudgetService {
         const categoryPlans = categoryPlansByMonth.get(month) ?? {};
         categoryPlans[categoryId] = amountCents;
         categoryPlansByMonth.set(month, categoryPlans);
+    }
+
+    async getLatestPlannedMonth(before: string): Promise<string | null> {
+        await pause();
+        const months = [...categoryPlansByMonth.entries()]
+            .filter(([month, categoryCents]) => month < before && hasPlannedAmounts({ month, categoryCents }))
+            .map(([month]) => month)
+            .sort();
+        return months.at(-1) ?? null;
+    }
+
+    async copyMonthlyPlan(fromMonth: string, toMonth: string): Promise<MonthlyPlan> {
+        await pause();
+        if (fromMonth === toMonth) {
+            throw new Error("Choose another month to copy from.");
+        }
+
+        const current = { month: toMonth, categoryCents: { ...categoryPlansByMonth.get(toMonth) } };
+        if (hasPlannedAmounts(current)) {
+            throw new Error("This month already has a plan.");
+        }
+
+        const source = { month: fromMonth, categoryCents: { ...categoryPlansByMonth.get(fromMonth) } };
+        if (!hasPlannedAmounts(source)) {
+            throw new Error("That month has no plan to copy.");
+        }
+
+        const copied = Object.fromEntries(
+            Object.entries(source.categoryCents).filter(([, amountCents]) => (amountCents ?? 0) > 0),
+        );
+        categoryPlansByMonth.set(toMonth, { ...current.categoryCents, ...copied });
+        return { month: toMonth, categoryCents: copied };
     }
 }

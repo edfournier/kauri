@@ -15,6 +15,7 @@ type MonthlyBudgetTableProps = {
     onKindChange: (kind: CategoryKind) => void;
     saving: boolean;
     onCategoryPlanChange: (categoryId: string, amountCents: number) => void;
+    actions?: ReactNode;
 };
 
 type KindConfig = {
@@ -71,19 +72,23 @@ export function MonthlyBudgetTable({
     onKindChange,
     saving,
     onCategoryPlanChange,
+    actions,
 }: MonthlyBudgetTableProps) {
     const config = kinds.find((option) => option.value === kind) ?? kinds[0];
     const section = config.section(summary);
 
     return (
         <div>
-            <div className="mb-3 w-64">
-                <SegmentedControl
-                    value={kind}
-                    options={categoryKindTabs}
-                    ariaLabel="Category kind"
-                    onChange={onKindChange}
-                />
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="w-64">
+                    <SegmentedControl
+                        value={kind}
+                        options={categoryKindTabs}
+                        ariaLabel="Category kind"
+                        onChange={onKindChange}
+                    />
+                </div>
+                {actions}
             </div>
 
             <Card className="overflow-clip">

@@ -27,4 +27,12 @@ export class TauriBudgetService implements BudgetService {
     async setCategoryPlan(month: string, categoryId: string, amountCents: number) {
         await call(commands.setCategoryPlan(month, categoryId, amountCents));
     }
+
+    getLatestPlannedMonth(before: string) {
+        return call(commands.getLatestPlannedMonth(before));
+    }
+
+    copyMonthlyPlan(fromMonth: string, toMonth: string) {
+        return call(commands.copyMonthlyPlan(fromMonth, toMonth));
+    }
 }
