@@ -1,6 +1,7 @@
 mod accounts;
 mod bank_connections;
 mod categories;
+mod migrations;
 mod plans;
 mod settings;
 mod transactions;
@@ -27,7 +28,7 @@ impl SqliteStore {
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true);
-        Self::connect(SqlitePoolOptions::new(), options).await
+        Self::connect(SqlitePoolOptions::new(), options, Some(&migrations::backup_path(path))).await
     }
 
     #[cfg(test)]
@@ -38,12 +39,20 @@ impl SqliteStore {
             .min_connections(1)
             .idle_timeout(None)
             .max_lifetime(None);
-        Self::connect(pool_options, options).await
+        Self::connect(pool_options, options, None).await
     }
 
-    async fn connect(pool_options: SqlitePoolOptions, options: SqliteConnectOptions) -> AppResult<Self> {
+    async fn connect(
+        pool_options: SqlitePoolOptions,
+        options: SqliteConnectOptions,
+        backup: Option<&Path>,
+    ) -> AppResult<Self> {
         let pool = pool_options.connect_with(options).await?;
-        sqlx::migrate!("./migrations").run(&pool).await?;
+
+        let mut connection = pool.acquire().await?;
+        migrations::run(&mut connection, &migrations::MIGRATOR, backup).await?;
+        drop(connection);
+
         Ok(Self { pool })
     }
 }
