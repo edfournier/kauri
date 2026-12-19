@@ -25,6 +25,10 @@ fn validated_plan_amount(amount_cents: i64) -> AppResult<i64> {
     Ok(amount_cents)
 }
 
+fn has_amounts(plan: &MonthlyPlan) -> bool {
+    plan.category_cents.values().any(|amount_cents| *amount_cents > 0)
+}
+
 fn slug(name: &str) -> String {
     let mut slug = String::new();
     for character in name.chars().flat_map(char::to_lowercase) {
@@ -122,10 +126,46 @@ impl BudgetService {
         let amount_cents = validated_plan_amount(amount_cents)?;
         self.plans.set_category_plan(month, category_id, amount_cents).await
     }
+
+    pub async fn latest_planned_month(&self, before: &str) -> AppResult<Option<String>> {
+        validated_month(before)?;
+        self.plans.latest_planned_month(before).await
+    }
+
+    pub async fn copy_monthly_plan(&self, from_month: &str, to_month: &str) -> AppResult<MonthlyPlan> {
+        validated_month(from_month)?;
+        validated_month(to_month)?;
+        if from_month == to_month {
+            return Err(AppError::new("Choose another month to copy from."));
+        }
+
+        let current = self.plans.get_monthly_plan(to_month).await?;
+        if has_amounts(&current) {
+            return Err(AppError::new("This month already has a plan."));
+        }
+
+        let source = self.plans.get_monthly_plan(from_month).await?;
+        if !has_amounts(&source) {
+            return Err(AppError::new("That month has no plan to copy."));
+        }
+
+        let plan = MonthlyPlan {
+            month: to_month.to_string(),
+            category_cents: source
+                .category_cents
+                .into_iter()
+                .filter(|(_, amount_cents)| *amount_cents > 0)
+                .collect(),
+        };
+        self.plans.set_category_plans(&plan).await?;
+        Ok(plan)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::models::CategoryKind;
     use crate::store::SqliteStore;
@@ -236,6 +276,54 @@ mod tests {
         service.set_category_plan("2026-12", &rent.id, 150_000).await.unwrap();
         let plan = service.get_monthly_plan("2026-12").await.unwrap();
         assert_eq!(plan.category_cents.get(&rent.id), Some(&150_000));
+    }
+
+    #[tokio::test]
+    async fn copies_a_months_plan_into_an_empty_month() {
+        let service = service().await;
+        let rent = service.create_category(&new_category("Rent")).await.unwrap();
+        let gas = service.create_category(&new_category("Gas")).await.unwrap();
+        let salary = service.create_category(&new_income_category("Salary")).await.unwrap();
+        service.set_category_plan("2026-10", &rent.id, 150_000).await.unwrap();
+        service.set_category_plan("2026-10", &salary.id, 400_000).await.unwrap();
+        service.set_category_plan("2026-10", &gas.id, 0).await.unwrap();
+        service.set_category_plan("2026-12", &gas.id, 0).await.unwrap();
+
+        assert_eq!(
+            service.latest_planned_month("2026-12").await.unwrap().as_deref(),
+            Some("2026-10")
+        );
+        let copied = service.copy_monthly_plan("2026-10", "2026-12").await.unwrap();
+
+        let expected = BTreeMap::from([(rent.id.clone(), 150_000), (salary.id.clone(), 400_000)]);
+        assert_eq!(copied.month, "2026-12");
+        assert_eq!(copied.category_cents, expected);
+        let december = service.get_monthly_plan("2026-12").await.unwrap();
+        assert_eq!(december.category_cents.get(&rent.id), Some(&150_000));
+        assert_eq!(december.category_cents.get(&salary.id), Some(&400_000));
+        assert_eq!(december.category_cents.get(&gas.id), Some(&0));
+    }
+
+    #[tokio::test]
+    async fn copies_only_into_a_month_with_no_plan_from_one_with_a_plan() {
+        let service = service().await;
+        let rent = service.create_category(&new_category("Rent")).await.unwrap();
+        let gas = service.create_category(&new_category("Gas")).await.unwrap();
+
+        let error = service.copy_monthly_plan("2026-11", "2026-12").await.unwrap_err();
+        assert_eq!(error.to_string(), "That month has no plan to copy.");
+
+        service.set_category_plan("2026-11", &rent.id, 150_000).await.unwrap();
+        service.set_category_plan("2026-12", &gas.id, 5_000).await.unwrap();
+        let error = service.copy_monthly_plan("2026-11", "2026-12").await.unwrap_err();
+        assert_eq!(error.to_string(), "This month already has a plan.");
+        assert!(service.copy_monthly_plan("2026-11", "2026-11").await.is_err());
+
+        let december = service.get_monthly_plan("2026-12").await.unwrap();
+        assert_eq!(december.category_cents, BTreeMap::from([(gas.id, 5_000)]));
+        assert!(service.copy_monthly_plan("garbage", "2026-12").await.is_err());
+        assert!(service.copy_monthly_plan("2026-11", "garbage").await.is_err());
+        assert!(service.latest_planned_month("garbage").await.is_err());
     }
 
     #[tokio::test]

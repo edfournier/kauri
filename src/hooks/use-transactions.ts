@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FinanceTransaction, NewTransaction, TransactionClassification } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
 import { withClassification } from "../domain/transactions";
@@ -15,6 +15,7 @@ export function useTransactions(filters: TransactionFilters) {
     return useQuery({
         queryKey: transactionKeys.list(filters),
         queryFn: () => service.listTransactions(filters),
+        placeholderData: keepPreviousData,
     });
 }
 

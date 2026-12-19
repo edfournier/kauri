@@ -51,6 +51,8 @@ export interface BudgetService {
     deleteCategory(categoryId: string): Promise<void>;
     getMonthlyPlan(month: string): Promise<MonthlyPlan>;
     setCategoryPlan(month: string, categoryId: string, amountCents: number): Promise<void>;
+    getLatestPlannedMonth(before: string): Promise<string | null>;
+    copyMonthlyPlan(fromMonth: string, toMonth: string): Promise<MonthlyPlan>;
 }
 
 export interface PlaidSettingsService {

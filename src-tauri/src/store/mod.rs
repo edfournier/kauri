@@ -104,6 +104,8 @@ pub trait CategoryStore: Send + Sync {
 pub trait PlanStore: Send + Sync {
     async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan>;
     async fn set_category_plan(&self, month: &str, category_id: &str, amount_cents: i64) -> AppResult<()>;
+    async fn set_category_plans(&self, plan: &MonthlyPlan) -> AppResult<()>;
+    async fn latest_planned_month(&self, before: &str) -> AppResult<Option<String>>;
 }
 
 #[async_trait]

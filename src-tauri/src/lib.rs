@@ -38,6 +38,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::delete_category,
             commands::get_monthly_plan,
             commands::set_category_plan,
+            commands::get_latest_planned_month,
+            commands::copy_monthly_plan,
             commands::list_transactions,
             commands::create_transaction,
             commands::classify_transaction,

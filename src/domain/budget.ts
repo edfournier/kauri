@@ -25,6 +25,10 @@ export function emptyMonthlyPlan(month: string): MonthlyPlan {
     return { month, categoryCents: {} };
 }
 
+export function hasPlannedAmounts(plan: MonthlyPlan): boolean {
+    return Object.values(plan.categoryCents).some((amountCents) => (amountCents ?? 0) > 0);
+}
+
 export function amountUnderPlan(line: PlanLine) {
     return line.plannedCents - line.actualCents;
 }
