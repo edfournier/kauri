@@ -1,5 +1,12 @@
 import { useState } from "react";
+import { Landmark, PenLine, Plus } from "lucide-react";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Card } from "../../components/ui/Card";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Page } from "../../components/ui/Page";
+import { Skeleton } from "../../components/ui/Skeleton";
 import { Toast } from "../../components/ui/Toast";
 import type { Notice } from "../../domain/notices";
 import { counted } from "../../domain/text";
@@ -13,7 +20,7 @@ import { AccountList } from "./AccountList";
 import { AddAccountMethodDialog } from "./AddAccountMethodDialog";
 import { BankAccountPicker } from "./BankAccountPicker";
 import { BankGroup } from "./BankGroup";
-import { useConnectBank } from "./use-connect-bank";
+import { useConnectBank } from "../../hooks/use-connect-bank";
 
 type Editing = { mode: "add" } | { mode: "edit"; account: Account };
 
@@ -139,45 +146,45 @@ export function AccountsPage() {
     const loadError = accounts.error ?? connections.error;
 
     return (
-        <main className="min-h-screen w-full px-3 py-5 text-stone-900 sm:px-5 lg:px-6 lg:py-8">
-            <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h1 className="mt-1 text-3xl font-semibold tracking-tight">Accounts</h1>
-                    <p className="mt-2 text-sm text-stone-500">The accounts your transactions come from.</p>
-                </div>
-                <button
-                    onClick={startAdding}
-                    disabled={connectBank.busy}
-                    className="button-primary disabled:opacity-50"
-                >
-                    {connectBank.connecting ? "Connecting…" : "+ Add account"}
-                </button>
-            </header>
-
+        <Page
+            title="Accounts"
+            description="The accounts your transactions come from."
+            actions={
+                <Button variant="primary" icon={Plus} onClick={startAdding} disabled={connectBank.busy}>
+                    {connectBank.connecting ? "Connecting…" : "Add account"}
+                </Button>
+            }
+        >
             {(loadError || connectBank.error) && (
-                <div
-                    role="alert"
-                    className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
-                >
-                    {errorMessage(loadError) ?? connectBank.error}
-                </div>
+                <Alert className="mb-4">{errorMessage(loadError) ?? connectBank.error}</Alert>
             )}
 
             {accounts.isPending || connections.isPending ? (
-                <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center text-sm text-stone-500">
-                    Loading accounts…
-                </div>
+                <Card aria-label="Loading accounts" className="space-y-5 p-5">
+                    {[0, 1, 2].map((row) => (
+                        <div key={row} className="flex items-center gap-3">
+                            <Skeleton className="size-8 rounded-lg" />
+                            <Skeleton className="h-3.5 w-44" />
+                            <Skeleton className="ml-auto h-3.5 w-20" />
+                        </div>
+                    ))}
+                </Card>
             ) : !allAccounts.length && !banks.length ? (
-                <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center">
-                    <div className="text-sm font-semibold text-stone-800">No accounts yet</div>
-                    <p className="mx-auto mt-2 text-sm leading-6 text-stone-500">
-                        {canConnect
-                            ? "Connect a bank to bring in its accounts, or add one yourself, like a cash wallet."
-                            : "Add an account yourself, like a cash wallet, or add Plaid keys in Settings to connect a bank."}
-                    </p>
-                </div>
+                <EmptyState
+                    icon={Landmark}
+                    title="No accounts yet"
+                    action={
+                        <Button variant="primary" icon={Plus} onClick={startAdding} disabled={connectBank.busy}>
+                            Add account
+                        </Button>
+                    }
+                >
+                    {canConnect
+                        ? "Connect a bank to bring in its accounts, or add one yourself, like a cash wallet."
+                        : "Add an account yourself, like a cash wallet, or add your Plaid credentials in Settings to connect a bank."}
+                </EmptyState>
             ) : (
-                <div className="space-y-5">
+                <div className="space-y-4">
                     {banks.map((connection) => {
                         const bankAccounts = allAccounts.filter(
                             (account) => account.link?.connectionId === connection.id,
@@ -192,19 +199,27 @@ export function AccountsPage() {
                                 {bankAccounts.length ? (
                                     <AccountList accounts={bankAccounts} onEdit={editAccount} />
                                 ) : (
-                                    <p className="px-5 py-4 text-sm text-stone-500">
-                                        No accounts added from this bank.
-                                    </p>
+                                    <p className="px-5 pb-4 text-sm text-fg-muted">No accounts added from this bank.</p>
                                 )}
                             </BankGroup>
                         );
                     })}
 
                     {manualAccounts.length > 0 && (
-                        <section className="rounded-2xl border border-stone-200 bg-white">
-                            {banks.length > 0 && <h2 className="px-5 py-4 font-semibold text-stone-900">Manual</h2>}
+                        <Card className="overflow-clip">
+                            {banks.length > 0 && (
+                                <header className="flex items-center gap-3.5 px-5 py-4">
+                                    <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-line-strong bg-raised text-fg-muted">
+                                        <PenLine aria-hidden="true" className="size-4.5" />
+                                    </span>
+                                    <div>
+                                        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-fg">Manual</h2>
+                                        <p className="mt-1 text-xs text-fg-muted">Tracked by hand</p>
+                                    </div>
+                                </header>
+                            )}
                             <AccountList accounts={manualAccounts} onEdit={editAccount} onDelete={setDeleting} />
-                        </section>
+                        </Card>
                     )}
                 </div>
             )}
@@ -265,6 +280,6 @@ export function AccountsPage() {
             )}
 
             {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}
-        </main>
+        </Page>
     );
 }

@@ -7,7 +7,6 @@ use crate::secrets::{Secret, SecretKey};
 use crate::store::SettingKey;
 
 const MAX_KEY_LENGTH: usize = 128;
-const HINT_LENGTH: usize = 4;
 const PLAID_SECRET_KEYS: [SecretKey; 2] = [SecretKey::PlaidClientId, SecretKey::PlaidSecret];
 
 pub struct PlaidSettingsService {
@@ -34,11 +33,6 @@ fn validated_key<'a>(value: &'a str, label: &str) -> AppResult<&'a str> {
     Ok(value)
 }
 
-fn hint(client_id: &str) -> String {
-    let skip = client_id.chars().count().saturating_sub(HINT_LENGTH);
-    format!("…{}", client_id.chars().skip(skip).collect::<String>())
-}
-
 impl PlaidSettingsService {
     pub fn new(source: Arc<PlaidCredentialSource>, api: Arc<dyn PlaidApi>) -> Self {
         Self { source, api }
@@ -50,7 +44,7 @@ impl PlaidSettingsService {
         Ok(PlaidSettings {
             configured: credentials.is_some(),
             environment: credentials.as_ref().map(|credentials| credentials.environment),
-            client_id_hint: credentials.as_ref().map(|credentials| hint(&credentials.client_id)),
+            client_id: credentials.as_ref().map(|credentials| credentials.client_id.clone()),
         })
     }
 
@@ -134,11 +128,11 @@ mod tests {
         let settings = fixture().await.service.get_settings().await.unwrap();
 
         assert!(!settings.configured);
-        assert!(settings.client_id_hint.is_none());
+        assert!(settings.client_id.is_none());
     }
 
     #[tokio::test]
-    async fn saves_trimmed_credentials_and_only_reports_a_hint() {
+    async fn saves_trimmed_credentials_and_reports_the_client_id_but_not_the_secret() {
         let Fixture { service, .. } = fixture().await;
 
         let settings = service
@@ -148,7 +142,7 @@ mod tests {
 
         assert!(settings.configured);
         assert_eq!(settings.environment, Some(PlaidEnvironment::Sandbox));
-        assert_eq!(settings.client_id_hint.as_deref(), Some("…0d1e"));
+        assert_eq!(settings.client_id.as_deref(), Some("5f1a2b3c4d5e6f7a8b9c0d1e"));
 
         let credentials = service.source.credentials().await.unwrap().unwrap();
         assert_eq!(credentials.client_id, "5f1a2b3c4d5e6f7a8b9c0d1e");
@@ -238,7 +232,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(error.message.contains("didn't accept these keys"));
+        assert!(error.message.contains("didn't accept these credentials"));
         assert!(service.source.credentials().await.unwrap().is_none());
         assert!(settings
             .get_setting(SettingKey::PlaidEnvironment)

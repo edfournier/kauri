@@ -5,8 +5,9 @@ import { useServices } from "./use-services";
 import type { NewBudgetCategory } from "../gen/bindings";
 
 export type CategoryChanges = {
-    renames: { categoryId: string; name: string }[];
     deletions: string[];
+    renames: { categoryId: string; name: string }[];
+    additions: NewBudgetCategory[];
 };
 
 export const categoryKeys = {
@@ -33,22 +34,20 @@ export function useCategoryMutations() {
             queryClient.invalidateQueries({ queryKey: transactionKeys.all }),
         ]);
 
-    const create = useMutation({
-        mutationFn: (category: NewBudgetCategory) => budgets.createCategory(category),
-        onSuccess: refreshCategories,
-    });
-
     const saveChanges = useMutation({
-        mutationFn: async ({ renames, deletions }: CategoryChanges) => {
+        mutationFn: async ({ deletions, renames, additions }: CategoryChanges) => {
+            for (const categoryId of deletions) {
+                await budgets.deleteCategory(categoryId);
+            }
             for (const { categoryId, name } of renames) {
                 await budgets.updateCategory(categoryId, { name });
             }
-            for (const categoryId of deletions) {
-                await budgets.deleteCategory(categoryId);
+            for (const category of additions) {
+                await budgets.createCategory(category);
             }
         },
         onSettled: refreshCategories,
     });
 
-    return { create, saveChanges };
+    return { saveChanges };
 }

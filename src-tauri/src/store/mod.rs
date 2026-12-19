@@ -109,7 +109,6 @@ pub trait PlanStore: Send + Sync {
 #[async_trait]
 pub trait TransactionStore: Send + Sync {
     async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>>;
-    async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>>;
     async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>>;
     async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>>;
     async fn newest_transaction_date(&self, account_id: &str, on_or_before: &str) -> AppResult<Option<String>>;

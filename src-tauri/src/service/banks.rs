@@ -948,9 +948,7 @@ mod tests {
     }
 
     async fn account_transactions(store: &SqliteStore, account_id: &str) -> Vec<FinanceTransaction> {
-        let year = today()[..4].parse().unwrap();
-        let mut transactions = store.list_transactions_for_year(year).await.unwrap();
-        transactions.extend(store.list_transactions_for_year(year - 1).await.unwrap());
+        let mut transactions = store.all_transactions().await.unwrap();
         transactions.retain(|transaction| transaction.account_id == account_id);
         transactions
     }
@@ -1230,7 +1228,7 @@ mod tests {
 
         let result = service.sync_banks().await.unwrap();
 
-        assert!(result.failures[0].message.contains("Plaid Sandbox keys"));
+        assert!(result.failures[0].message.contains("Plaid Sandbox credentials"));
         assert!(api.sync_cursors("access-sandbox-1").is_empty());
     }
 

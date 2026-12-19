@@ -25,7 +25,7 @@ fn plaid_error(error: PlaidError) -> AppError {
 
     if error.is_invalid_api_keys() {
         return AppError::new(
-            "Plaid didn't accept these keys. Check the client ID, and that the secret matches the selected environment.",
+            "Plaid didn't accept these credentials. Check the client ID, and that the secret matches the selected environment.",
         );
     }
 

@@ -563,7 +563,7 @@ mod tests {
     }
 
     async fn transactions(store: &SqliteStore) -> Vec<FinanceTransaction> {
-        store.list_transactions_for_year(2026).await.unwrap()
+        store.all_transactions().await.unwrap()
     }
 
     async fn categorize_as_coffee(store: &SqliteStore, transaction_id: &str) {

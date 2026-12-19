@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { KeyRound, Landmark } from "lucide-react";
+import { Check, KeyRound, RefreshCcw, Trash2 } from "lucide-react";
 import type { PlaidSettings } from "../../gen/bindings";
+import { Button } from "../../components/ui/Button";
+import { Card } from "../../components/ui/Card";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { usePlaidMutations } from "../../hooks/use-plaid";
 import { PlaidCredentialsForm } from "./PlaidCredentialsForm";
@@ -20,27 +22,6 @@ function errorMessage(error: unknown) {
 }
 
 export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectionProps) {
-    return (
-        <section className="rounded-2xl border border-stone-200 bg-white p-6">
-            <div className="mb-5 flex items-start gap-3">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-900">
-                    <Landmark aria-hidden="true" className="size-5" />
-                </div>
-                <div>
-                    <h2 className="text-lg font-semibold text-stone-900">Bank connections</h2>
-                    <p className="mt-1 text-sm text-stone-500">
-                        Kauri uses Plaid to import transactions from your banks. Connect a bank from Accounts once your
-                        keys are saved.
-                    </p>
-                </div>
-            </div>
-
-            <PlaidKeys settings={settings} onNotice={onNotice} />
-        </section>
-    );
-}
-
-function PlaidKeys({ settings, onNotice }: PlaidSettingsSectionProps) {
     const [editing, setEditing] = useState(false);
     const [confirmingRemoval, setConfirmingRemoval] = useState(false);
 
@@ -48,27 +29,39 @@ function PlaidKeys({ settings, onNotice }: PlaidSettingsSectionProps) {
 
     if (!settings.configured || editing) {
         return (
-            <PlaidCredentialsForm
-                initialEnvironment={settings.environment ?? undefined}
-                saving={mutations.save.isPending}
-                error={errorMessage(mutations.save.error)}
-                onCancel={
-                    editing
-                        ? () => {
-                              setEditing(false);
-                              mutations.save.reset();
-                          }
-                        : undefined
-                }
-                onSave={(credentials) =>
-                    mutations.save.mutate(credentials, {
-                        onSuccess: () => {
-                            setEditing(false);
-                            onNotice("Plaid keys saved");
-                        },
-                    })
-                }
-            />
+            <Card className="p-6">
+                <div className="mb-6 flex items-center gap-3">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line-strong bg-raised text-fg-muted">
+                        <KeyRound aria-hidden="true" className="size-4" />
+                    </span>
+                    <div>
+                        <h3 className="text-sm font-medium text-fg">Plaid</h3>
+                        <p className="mt-0.5 text-xs text-fg-muted">Your Plaid client ID and secret.</p>
+                    </div>
+                </div>
+
+                <PlaidCredentialsForm
+                    initialEnvironment={settings.environment ?? undefined}
+                    saving={mutations.save.isPending}
+                    error={errorMessage(mutations.save.error)}
+                    onCancel={
+                        editing
+                            ? () => {
+                                  setEditing(false);
+                                  mutations.save.reset();
+                              }
+                            : undefined
+                    }
+                    onSave={(credentials) =>
+                        mutations.save.mutate(credentials, {
+                            onSuccess: () => {
+                                setEditing(false);
+                                onNotice("Plaid credentials saved");
+                            },
+                        })
+                    }
+                />
+            </Card>
         );
     }
 
@@ -76,46 +69,55 @@ function PlaidKeys({ settings, onNotice }: PlaidSettingsSectionProps) {
         mutations.clear.mutate(undefined, {
             onSuccess: () => {
                 setConfirmingRemoval(false);
-                onNotice("Plaid keys removed");
+                onNotice("Plaid credentials removed");
             },
         });
     }
 
     return (
-        <div className="space-y-4">
-            <dl className="grid gap-3 rounded-xl bg-stone-50 px-4 py-3 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-8">
-                <dt className="text-stone-500">Status</dt>
-                <dd className="flex items-center gap-2 font-medium text-emerald-800">
-                    <KeyRound aria-hidden="true" className="size-4" />
-                    Keys saved
-                </dd>
+        <Card className="overflow-clip">
+            <div className="flex items-center justify-between gap-3 px-6 py-5">
+                <div className="flex items-center gap-3">
+                    <span className="relative grid size-9 shrink-0 place-items-center rounded-lg border border-positive/15 bg-accent-soft text-positive">
+                        <KeyRound aria-hidden="true" className="size-4" />
+                    </span>
+                    <div>
+                        <h3 className="text-sm font-medium text-fg">Plaid</h3>
+                        <p className="mt-0.5 flex items-center gap-1 text-xs text-positive">
+                            Connected
+                            <Check aria-hidden="true" className="size-3.5" />
+                        </p>
+                    </div>
+                </div>
+                <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" icon={Trash2} onClick={() => setConfirmingRemoval(true)}>
+                        Remove
+                    </Button>
+                    <Button variant="ghost" size="sm" icon={RefreshCcw} onClick={() => setEditing(true)}>
+                        Replace
+                    </Button>
+                </div>
+            </div>
+
+            <dl className="divide-y divide-line/70 border-t border-line text-sm">
                 {settings.environment && (
-                    <>
-                        <dt className="text-stone-500">Environment</dt>
-                        <dd className="text-stone-800">{environmentLabels[settings.environment]}</dd>
-                    </>
+                    <div className="flex items-center justify-between gap-4 px-6 py-3.5">
+                        <dt className="text-fg-muted">Environment</dt>
+                        <dd className="text-fg">{environmentLabels[settings.environment]}</dd>
+                    </div>
                 )}
-                {settings.clientIdHint && (
-                    <>
-                        <dt className="text-stone-500">Client ID</dt>
-                        <dd className="font-mono text-stone-800">{settings.clientIdHint}</dd>
-                    </>
+                {settings.clientId && (
+                    <div className="flex items-center justify-between gap-4 px-6 py-3.5">
+                        <dt className="text-fg-muted">Client ID</dt>
+                        <dd className="min-w-0 font-mono text-[13px] break-all text-fg">{settings.clientId}</dd>
+                    </div>
                 )}
             </dl>
 
-            <div className="flex flex-wrap justify-end gap-2">
-                <button type="button" onClick={() => setConfirmingRemoval(true)} className="button-secondary">
-                    Remove keys
-                </button>
-                <button type="button" onClick={() => setEditing(true)} className="button-primary">
-                    Replace keys
-                </button>
-            </div>
-
             {confirmingRemoval && (
                 <ConfirmDialog
-                    title="Remove Plaid keys?"
-                    confirmLabel="Remove keys"
+                    title="Remove Plaid credentials?"
+                    confirmLabel="Remove credentials"
                     pendingLabel="Removing…"
                     destructive
                     pending={mutations.clear.isPending}
@@ -126,10 +128,9 @@ function PlaidKeys({ settings, onNotice }: PlaidSettingsSectionProps) {
                         mutations.clear.reset();
                     }}
                 >
-                    Kauri won&apos;t be able to connect or sync banks until you add keys again. Connected banks stay on
-                    the Accounts page.
+                    Kauri won&apos;t be able to connect or sync banks until you add them again.
                 </ConfirmDialog>
             )}
-        </div>
+        </Card>
     );
 }

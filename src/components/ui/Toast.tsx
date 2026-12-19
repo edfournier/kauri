@@ -1,13 +1,15 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { CircleAlert, CircleCheck, X } from "lucide-react";
 import type { Notice } from "../../domain/notices";
 
 type ToastProps = Notice & {
     onClose: () => void;
 };
 
-const variantStyles = {
-    success: "bg-emerald-800",
-    error: "bg-rose-950",
+const variants = {
+    success: { Icon: CircleCheck, icon: "text-positive" },
+    error: { Icon: CircleAlert, icon: "text-negative" },
 };
 
 const durationMs = {
@@ -17,6 +19,7 @@ const durationMs = {
 
 export function Toast({ message, variant = "success", onClose }: ToastProps) {
     const onCloseRef = useRef(onClose);
+    const { Icon, icon } = variants[variant];
 
     useEffect(() => {
         onCloseRef.current = onClose;
@@ -27,15 +30,22 @@ export function Toast({ message, variant = "success", onClose }: ToastProps) {
         return () => clearTimeout(timeout);
     }, [message, variant]);
 
-    return (
+    return createPortal(
         <div
             role={variant === "error" ? "alert" : "status"}
-            className={`fixed right-4 bottom-5 z-60 flex max-w-sm items-center gap-4 rounded-xl px-4 py-3 text-sm text-white shadow-xl ${variantStyles[variant]}`}
+            className="fixed right-5 bottom-5 z-60 flex animate-toast-in max-w-sm items-start gap-3 rounded-xl border border-line-strong bg-overlay py-3 pr-3 pl-4 text-sm text-fg shadow-xl"
         >
-            <span>{message}</span>
-            <button onClick={onClose} aria-label="Dismiss" className="text-white/70 hover:text-white">
-                ×
+            <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${icon}`} />
+            <span className="leading-5">{message}</span>
+            <button
+                type="button"
+                onClick={onClose}
+                aria-label="Dismiss"
+                className="grid size-5 shrink-0 place-items-center rounded-full text-fg-subtle transition hover:text-fg"
+            >
+                <X aria-hidden="true" className="size-3.5" />
             </button>
-        </div>
+        </div>,
+        document.body,
     );
 }

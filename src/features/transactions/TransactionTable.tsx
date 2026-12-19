@@ -1,6 +1,12 @@
+import { ReceiptText } from "lucide-react";
 import type { Account, BudgetCategory, FinanceTransaction, TransactionClassification } from "../../gen/bindings";
+import { Badge } from "../../components/ui/Badge";
+import { Card } from "../../components/ui/Card";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Money } from "../../components/ui/Money";
+import { Skeleton } from "../../components/ui/Skeleton";
 import { accountName } from "../../domain/accounts";
-import { classificationOf, directionOf, displayDate, formatSignedMoney } from "../../domain/transactions";
+import { classificationOf, dayLabel, directionOf, groupByDate } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
 import { TransferLinkChip } from "./TransferLinkChip";
@@ -15,11 +21,13 @@ type TransactionTableProps = {
     onUnlinkTransfer: (transactionId: string) => void;
 };
 
+const rowColumns = "md:grid-cols-[minmax(0,1fr)_22rem_9rem]";
+
 function amountTone(transaction: FinanceTransaction) {
     if (transaction.transfer) {
-        return "text-stone-600";
+        return "text-fg";
     }
-    return transaction.amountCents < 0 ? "text-rose-700" : "text-emerald-800";
+    return transaction.amountCents < 0 ? "text-negative" : "text-positive";
 }
 
 export function TransactionTable({
@@ -33,74 +41,106 @@ export function TransactionTable({
 }: TransactionTableProps) {
     if (!transactions.length) {
         return (
-            <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center">
-                <div className="text-sm font-semibold text-stone-800">No transactions match these filters</div>
-                <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-stone-500">
-                    Try another month or search, or add a transaction.
-                </p>
-            </div>
+            <EmptyState icon={ReceiptText} title="No transactions match these filters">
+                Try another month or search, or add a transaction.
+            </EmptyState>
         );
     }
 
     return (
-        <section className="relative rounded-2xl border border-stone-200 bg-white">
-            <div className="hidden grid-cols-[minmax(200px,1.5fr)_minmax(130px,1fr)_minmax(110px,0.8fr)_125px_130px] gap-4 border-b border-stone-100 px-5 py-3 text-[10px] font-semibold tracking-[0.14em] text-stone-400 uppercase md:grid">
-                <span>Description</span>
-                <span>Category</span>
-                <span>Account</span>
-                <span>Date</span>
-                <span className="text-right">Amount</span>
-            </div>
-            <div className="divide-y divide-stone-100">
-                {transactions.map((transaction) => {
-                    const saving = savingId === transaction.id;
-                    return (
-                        <div
-                            key={transaction.id}
-                            className="grid grid-cols-1 items-center gap-2 px-4 py-4 md:grid-cols-[minmax(200px,1.5fr)_minmax(130px,1fr)_minmax(110px,0.8fr)_125px_130px] md:gap-4 md:px-5"
-                        >
-                            <TransactionIdentity transaction={transaction} />
-                            <div className="flex flex-wrap items-center gap-1.5 pl-12 text-xs text-stone-600 md:pl-0">
-                                <CategorySelect
-                                    categories={categories}
-                                    direction={directionOf(transaction.amountCents)}
-                                    value={classificationOf(transaction)}
-                                    transactionDescription={transaction.description}
-                                    disabled={saving}
-                                    onChange={(classification) => onClassify(transaction.id, classification)}
-                                />
-                                {transaction.transfer && (
-                                    <TransferLinkChip
-                                        linkedAccountName={
-                                            transaction.transferCounterpart
-                                                ? accountName(accounts, transaction.transferCounterpart.accountId)
-                                                : undefined
-                                        }
-                                        transactionDescription={transaction.description}
-                                        disabled={saving}
-                                        onLink={() => onLinkTransfer(transaction)}
-                                        onUnlink={() => onUnlinkTransfer(transaction.id)}
-                                    />
-                                )}
-                            </div>
-                            <div className="truncate pl-12 text-xs text-stone-500 md:pl-0">
-                                {accountName(accounts, transaction.accountId)}
-                            </div>
-                            <div className="pl-12 text-xs text-stone-500 md:pl-0">{displayDate(transaction.date)}</div>
-                            <div
-                                className={`pl-12 text-sm font-normal tabular-nums md:pl-0 md:text-right ${amountTone(transaction)}`}
-                            >
-                                {formatSignedMoney(transaction.amountCents)}
-                                {transaction.status === "pending" && (
-                                    <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
-                                        Pending
-                                    </span>
-                                )}
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
-        </section>
+        <div className="space-y-5">
+            {groupByDate(transactions).map((group) => (
+                <section key={group.date} aria-label={dayLabel(group.date)}>
+                    <h3 className="mb-2 px-1 text-xs font-medium text-fg-muted">{dayLabel(group.date)}</h3>
+
+                    <Card className="overflow-clip">
+                        <ul className="divide-y divide-line/70">
+                            {group.transactions.map((transaction) => {
+                                const saving = savingId === transaction.id;
+                                return (
+                                    <li
+                                        key={transaction.id}
+                                        className={`grid grid-cols-1 items-center gap-3 px-5 py-3 transition-colors hover:bg-tint/[0.022] md:gap-6 ${rowColumns} ${saving ? "opacity-70" : ""}`}
+                                    >
+                                        <TransactionIdentity
+                                            transaction={transaction}
+                                            accountName={accountName(accounts, transaction.accountId)}
+                                        />
+
+                                        <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-13 md:pl-0">
+                                            <CategorySelect
+                                                categories={categories}
+                                                direction={directionOf(transaction.amountCents)}
+                                                value={classificationOf(transaction)}
+                                                transactionDescription={transaction.description}
+                                                disabled={saving}
+                                                onChange={(classification) =>
+                                                    onClassify(transaction.id, classification)
+                                                }
+                                            />
+                                            {transaction.transfer && (
+                                                <TransferLinkChip
+                                                    linkedAccountName={
+                                                        transaction.transferCounterpart
+                                                            ? accountName(
+                                                                  accounts,
+                                                                  transaction.transferCounterpart.accountId,
+                                                              )
+                                                            : undefined
+                                                    }
+                                                    transactionDescription={transaction.description}
+                                                    disabled={saving}
+                                                    onLink={() => onLinkTransfer(transaction)}
+                                                    onUnlink={() => onUnlinkTransfer(transaction.id)}
+                                                />
+                                            )}
+                                        </div>
+
+                                        <div
+                                            className={`flex items-center gap-2 pl-13 text-sm font-medium md:justify-end md:pl-0 ${amountTone(transaction)}`}
+                                        >
+                                            {transaction.status === "pending" && <Badge tone="warning">Pending</Badge>}
+                                            <Money cents={transaction.amountCents} signed />
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </Card>
+                </section>
+            ))}
+        </div>
+    );
+}
+
+export function TransactionTableSkeleton() {
+    return (
+        <div className="space-y-5" aria-label="Loading transactions">
+            {[3, 4].map((rows, group) => (
+                <section key={group}>
+                    <Skeleton className="mx-1 mb-3 h-3 w-24" />
+                    <Card className="overflow-clip">
+                        <ul className="divide-y divide-line/70">
+                            {Array.from({ length: rows }, (_, index) => (
+                                <li
+                                    key={index}
+                                    className={`grid grid-cols-1 items-center gap-6 px-5 py-3.5 ${rowColumns}`}
+                                >
+                                    <div className="flex items-center gap-4">
+                                        <Skeleton className="size-9 rounded-full" />
+                                        <div className="space-y-2">
+                                            <Skeleton className="h-3.5 w-48" />
+                                            <Skeleton className="h-3 w-24" />
+                                        </div>
+                                    </div>
+                                    <Skeleton className="hidden h-8 w-40 rounded-full md:block" />
+                                    <Skeleton className="ml-auto hidden h-4 w-20 md:block" />
+                                </li>
+                            ))}
+                        </ul>
+                    </Card>
+                </section>
+            ))}
+        </div>
     );
 }

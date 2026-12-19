@@ -1,21 +1,26 @@
 import { useMemo, useState } from "react";
-import { CalendarPicker } from "../../components/ui/CalendarPicker";
-import { FilterPanel } from "../../components/ui/FilterPanel";
+import { ListChecks } from "lucide-react";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Card } from "../../components/ui/Card";
+import { MonthSwitcher } from "../../components/ui/MonthSwitcher";
+import { Page } from "../../components/ui/Page";
+import { Skeleton } from "../../components/ui/Skeleton";
 import { Toast } from "../../components/ui/Toast";
 import { calculateBudgetSummary, emptyMonthlyPlan } from "../../domain/budget";
 import { currentMonth } from "../../domain/transactions";
-import type { NewBudgetCategory } from "../../gen/bindings";
+import type { CategoryKind } from "../../gen/bindings";
 import { useCategories, useCategoryMutations } from "../../hooks/use-categories";
 import type { CategoryChanges } from "../../hooks/use-categories";
 import { useBudgetMutations, useMonthlyPlan } from "../../hooks/use-budget";
 import { useTransactions } from "../../hooks/use-transactions";
+import { BudgetOverview } from "./BudgetOverview";
 import { MonthlyBudgetTable } from "./MonthlyBudgetTable";
-import { CategoryDialog } from "./CategoryDialog";
 import { CategoryManagerDialog } from "./CategoryManagerDialog";
 
 export function BudgetPage() {
     const [month, setMonth] = useState(currentMonth);
-    const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+    const [kind, setKind] = useState<CategoryKind>("expense");
     const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
     const [toast, setToast] = useState("");
 
@@ -39,15 +44,6 @@ export function BudgetPage() {
         budgetMutations.setCategoryPlan.mutate({ month, categoryId, amountCents });
     }
 
-    function addCategory(category: NewBudgetCategory) {
-        categoryMutations.create.mutate(category, {
-            onSuccess: () => {
-                setCategoryDialogOpen(false);
-                setToast("Category added");
-            },
-        });
-    }
-
     function saveCategoryChanges(changes: CategoryChanges) {
         categoryMutations.saveChanges.mutate(changes, {
             onSuccess: () => {
@@ -62,85 +58,56 @@ export function BudgetPage() {
         categoryMutations.saveChanges.reset();
     }
 
-    const error =
-        categories.error ??
-        monthlyPlan.error ??
-        transactions.error ??
-        categoryMutations.create.error ??
-        budgetMutations.setCategoryPlan.error;
+    const error = categories.error ?? monthlyPlan.error ?? transactions.error ?? budgetMutations.setCategoryPlan.error;
 
     const isLoading = categories.isPending || monthlyPlan.isPending || transactions.isPending;
 
     return (
-        <main className="min-h-screen w-full px-3 py-5 text-stone-900 sm:px-5 lg:px-6 lg:py-8">
-            <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h1 className="mt-1 text-3xl font-semibold tracking-tight">Budget</h1>
-                    <p className="mt-2 text-sm text-stone-500">Review and adjust your plan for one month.</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                    <button
+        <Page
+            title="Budget"
+            description="Review and adjust your plan for one month."
+            actions={
+                <>
+                    <MonthSwitcher value={month} onChange={setMonth} ariaLabel="Choose budget month" />
+                    <span aria-hidden="true" className="mx-1 hidden h-6 w-px bg-line sm:block" />
+                    <Button
+                        icon={ListChecks}
                         onClick={() => setCategoryManagerOpen(true)}
                         disabled={categories.isPending}
-                        className="button-secondary disabled:opacity-50"
                     >
                         Manage categories
-                    </button>
-                    <button
-                        onClick={() => setCategoryDialogOpen(true)}
-                        disabled={categories.isPending}
-                        className="button-primary disabled:opacity-50"
-                    >
-                        + Add category
-                    </button>
-                </div>
-            </header>
+                    </Button>
+                </>
+            }
+        >
+            {error && <Alert className="mb-4">{error instanceof Error ? error.message : String(error)}</Alert>}
 
-            <FilterPanel>
-                <div className="w-40 max-w-full">
-                    <label className="block text-xs font-medium text-stone-600">Month</label>
-                    <div className="mt-2">
-                        <CalendarPicker
-                            mode="month"
-                            value={month}
-                            onChange={setMonth}
-                            ariaLabel="Choose budget month"
-                        />
-                    </div>
-                </div>
-            </FilterPanel>
-
-            {error && (
-                <div
-                    role="alert"
-                    className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
-                >
-                    {error instanceof Error ? error.message : String(error)}
-                </div>
-            )}
+            <BudgetOverview summary={isLoading ? undefined : monthlySummary} />
 
             {isLoading ? (
-                <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center text-sm text-stone-500">
-                    Loading monthly budget…
-                </div>
+                <Card aria-label="Loading monthly budget" className="space-y-5 p-5">
+                    {[0, 1, 2, 3, 4, 5].map((row) => (
+                        <div key={row} className="flex items-center justify-between gap-6">
+                            <Skeleton className="h-3.5 w-36" />
+                            <Skeleton className="h-4 w-20" />
+                            <Skeleton className="h-4 w-20" />
+                            <Skeleton className="h-4 w-20" />
+                        </div>
+                    ))}
+                </Card>
             ) : (
                 <MonthlyBudgetTable
                     summary={monthlySummary}
+                    kind={kind}
+                    onKindChange={setKind}
                     saving={budgetMutations.setCategoryPlan.isPending}
                     onCategoryPlanChange={saveCategoryPlan}
-                />
-            )}
-
-            {categoryDialogOpen && (
-                <CategoryDialog
-                    saving={categoryMutations.create.isPending}
-                    onClose={() => setCategoryDialogOpen(false)}
-                    onSave={addCategory}
                 />
             )}
             {categoryManagerOpen && (
                 <CategoryManagerDialog
                     categories={categories.data ?? []}
+                    initialKind={kind}
                     saving={categoryMutations.saveChanges.isPending}
                     error={categoryMutations.saveChanges.error?.message}
                     onClose={closeCategoryManager}
@@ -148,6 +115,6 @@ export function BudgetPage() {
                 />
             )}
             {toast && <Toast message={toast} onClose={() => setToast("")} />}
-        </main>
+        </Page>
     );
 }

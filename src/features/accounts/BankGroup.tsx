@@ -1,7 +1,11 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
+import { Check, CircleAlert, Landmark, Settings2, Unplug } from "lucide-react";
+import { Button } from "../../components/ui/Button";
+import { Card } from "../../components/ui/Card";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { providerLabels } from "../../domain/accounts";
+import { lastSyncedLabel } from "../../domain/banks";
 import type { BankConnection } from "../../gen/bindings";
 import { useBankMutations } from "../../hooks/use-banks";
 
@@ -17,35 +21,43 @@ function errorMessage(error: unknown) {
 }
 
 export function BankGroup({ connection, children, onManage, onNotice }: BankGroupProps) {
+    const name = connection.institutionName ?? "Bank";
+    const needsSignIn = connection.status === "reconnect_required";
+
     return (
-        <section className="rounded-2xl border border-stone-200 bg-white">
+        <Card className="overflow-clip">
             <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-semibold text-stone-900">{connection.institutionName ?? "Bank"}</h2>
-                    {connection.provider.kind === "plaid" && connection.provider.environment === "sandbox" && (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
-                            Sandbox
-                        </span>
-                    )}
-                    {connection.status === "reconnect_required" && (
-                        <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-800">
-                            Sign-in needed
-                        </span>
-                    )}
+                <div className="flex min-w-0 items-center gap-3.5">
+                    <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-line-strong bg-raised text-fg-muted">
+                        <Landmark aria-hidden="true" className="size-4.5" />
+                    </span>
+                    <div className="min-w-0">
+                        <h2 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-fg">{name}</h2>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                            {needsSignIn ? (
+                                <span className="flex items-center gap-1 text-negative">
+                                    Sign-in needed
+                                    <CircleAlert aria-hidden="true" className="size-3.5" />
+                                </span>
+                            ) : (
+                                <span className="flex items-center gap-1 text-positive">
+                                    Connected
+                                    <Check aria-hidden="true" className="size-3.5" />
+                                </span>
+                            )}
+                            <span className="text-fg-muted">· {lastSyncedLabel(connection.lastSyncedAt)}</span>
+                        </div>
+                    </div>
                 </div>
                 <div className="flex items-center gap-1">
-                    <button
-                        type="button"
-                        onClick={onManage}
-                        className="rounded-full px-3 py-1.5 text-sm font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800"
-                    >
+                    <Button variant="ghost" size="sm" icon={Settings2} onClick={onManage}>
                         Manage
-                    </button>
+                    </Button>
                     <DisconnectBank connection={connection} onNotice={onNotice} />
                 </div>
             </header>
             {children}
-        </section>
+        </Card>
     );
 }
 
@@ -70,13 +82,9 @@ function DisconnectBank({ connection, onNotice }: Pick<BankGroupProps, "connecti
 
     return (
         <>
-            <button
-                type="button"
-                onClick={() => setConfirming(true)}
-                className="rounded-full px-3 py-1.5 text-sm font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800"
-            >
+            <Button variant="ghost" size="sm" icon={Unplug} onClick={() => setConfirming(true)}>
                 Disconnect
-            </button>
+            </Button>
 
             {confirming && (
                 <ConfirmDialog

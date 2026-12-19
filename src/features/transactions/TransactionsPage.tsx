@@ -1,20 +1,25 @@
 import { useState } from "react";
+import { Plus, RefreshCw, Search } from "lucide-react";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { FilterDropdown } from "../../components/ui/FilterDropdown";
+import { FilterPanel } from "../../components/ui/FilterPanel";
+import { MonthSwitcher } from "../../components/ui/MonthSwitcher";
+import { Page } from "../../components/ui/Page";
 import { Toast } from "../../components/ui/Toast";
-import type { Notice } from "../../domain/notices";
-import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
-import type { TransactionFilters } from "../../domain/transactions";
 import { syncNotice } from "../../domain/banks";
-import { useBankMutations } from "../../hooks/use-banks";
+import type { Notice } from "../../domain/notices";
+import { counted } from "../../domain/text";
+import type { TransactionFilters } from "../../domain/transactions";
+import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
 import { useAccounts } from "../../hooks/use-accounts";
+import { useBankMutations } from "../../hooks/use-banks";
 import { useCategories } from "../../hooks/use-categories";
 import { useTransactionMutations, useTransactions } from "../../hooks/use-transactions";
 import { useTransactionStore } from "./transaction-store";
 import { TransactionDialog } from "./TransactionDialog";
-import { TransactionTable } from "./TransactionTable";
+import { TransactionTable, TransactionTableSkeleton } from "./TransactionTable";
 import { TransferLinkDialog } from "./TransferLinkDialog";
-import { FilterDropdown } from "../../components/ui/FilterDropdown";
-import { CalendarPicker } from "../../components/ui/CalendarPicker";
-import { FilterPanel } from "../../components/ui/FilterPanel";
 
 const directionOptions = [
     { value: "all", label: "Money in and out" },
@@ -111,105 +116,79 @@ export function TransactionsPage() {
         sync.error;
 
     return (
-        <main className="min-h-screen w-full px-3 py-5 text-stone-900 sm:px-5 lg:px-6 lg:py-8">
-            <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h1 className="mt-1 text-3xl font-semibold tracking-tight">Transactions</h1>
-                    <p className="mt-2 text-sm text-stone-500">Your manual entries and bank activity in one place.</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                    <button
+        <Page
+            title="Transactions"
+            description="Your manual entries and bank activity in one place."
+            actions={
+                <>
+                    <Button
+                        icon={RefreshCw}
+                        iconClassName={sync.isPending ? "animate-spin" : ""}
                         onClick={syncTransactions}
                         disabled={sync.isPending}
-                        className="button-secondary disabled:opacity-50"
                     >
-                        {sync.isPending ? "Syncing…" : "↻ Sync"}
-                    </button>
-                    <button onClick={() => setDialogOpen(true)} className="button-primary">
-                        + Add transaction
-                    </button>
-                </div>
-            </header>
-
+                        {sync.isPending ? "Syncing…" : "Sync"}
+                    </Button>
+                    <Button variant="primary" icon={Plus} onClick={() => setDialogOpen(true)}>
+                        Add transaction
+                    </Button>
+                </>
+            }
+        >
             <FilterPanel>
-                <label className="block text-xs font-medium text-stone-600">
-                    Search
+                <div className="relative min-w-56 flex-1">
+                    <Search
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-fg-subtle"
+                    />
                     <input
+                        type="search"
+                        aria-label="Search transactions"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
-                        placeholder="Description, merchant, account"
-                        className="form-input mt-2 h-11"
+                        placeholder="Search transactions"
+                        className="form-input pl-10"
                     />
-                </label>
-                <label className="block text-xs font-medium text-stone-600">
-                    Month
-                    <div className="mt-2">
-                        <CalendarPicker
-                            mode="month"
-                            value={month}
-                            onChange={setMonth}
-                            ariaLabel="Choose transaction month"
-                        />
-                    </div>
-                </label>
-                <label className="block text-xs font-medium text-stone-600">
-                    Direction
-                    <div className="mt-2">
-                        <FilterDropdown
-                            value={direction}
-                            options={directionOptions}
-                            ariaLabel="Filter transactions by direction"
-                            noTopMargin
-                            scrollable={false}
-                            onChange={(value) => setDirection(value as TransactionFilters["direction"])}
-                        />
-                    </div>
-                </label>
-                <label className="block text-xs font-medium text-stone-600">
-                    Source
-                    <div className="mt-2">
-                        <FilterDropdown
-                            value={source}
-                            options={sourceOptions}
-                            ariaLabel="Filter transactions by source"
-                            noTopMargin
-                            scrollable={false}
-                            onChange={(value) => setSource(value as TransactionFilters["source"])}
-                        />
-                    </div>
-                </label>
-                <label className="block text-xs font-medium text-stone-600">
-                    Category
-                    <div className="mt-2">
-                        <FilterDropdown
-                            value={categoryId}
-                            options={[
-                                { value: "all", label: "All categories" },
-                                ...categories.map((category) => ({
-                                    value: category.id,
-                                    label: category.kind === "income" ? `${category.name} (income)` : category.name,
-                                })),
-                            ]}
-                            ariaLabel="Filter transactions by category"
-                            noTopMargin
-                            onChange={setCategoryId}
-                        />
-                    </div>
-                </label>
+                </div>
+                <MonthSwitcher value={month} onChange={setMonth} ariaLabel="Choose transaction month" />
+                <FilterDropdown
+                    value={direction}
+                    options={directionOptions}
+                    ariaLabel="Filter transactions by direction"
+                    className="w-44"
+                    noTopMargin
+                    scrollable={false}
+                    onChange={(value) => setDirection(value as TransactionFilters["direction"])}
+                />
+                <FilterDropdown
+                    value={source}
+                    options={sourceOptions}
+                    ariaLabel="Filter transactions by source"
+                    className="w-36"
+                    noTopMargin
+                    scrollable={false}
+                    onChange={(value) => setSource(value as TransactionFilters["source"])}
+                />
+                <FilterDropdown
+                    value={categoryId}
+                    options={[
+                        { value: "all", label: "All categories" },
+                        ...categories.map((category) => ({
+                            value: category.id,
+                            label: category.kind === "income" ? `${category.name} (income)` : category.name,
+                        })),
+                    ]}
+                    ariaLabel="Filter transactions by category"
+                    className="w-44"
+                    noTopMargin
+                    onChange={setCategoryId}
+                />
             </FilterPanel>
 
-            {error && (
-                <div
-                    role="alert"
-                    className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
-                >
-                    {error instanceof Error ? error.message : String(error)}
-                </div>
-            )}
+            {error && <Alert className="mb-4">{error instanceof Error ? error.message : String(error)}</Alert>}
+
             {transactions.isPending ? (
-                <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center text-sm text-stone-500">
-                    Loading transactions…
-                </div>
+                <TransactionTableSkeleton />
             ) : (
                 <TransactionTable
                     accounts={accounts}
@@ -229,7 +208,9 @@ export function TransactionsPage() {
                     onUnlinkTransfer={unlinkTransfer}
                 />
             )}
-            <div className="mt-3 text-right text-xs text-stone-400">{transactions.data?.length ?? 0} transactions</div>
+            <div className="mt-4 text-right text-xs text-fg-muted tabular-nums">
+                {counted(transactions.data?.length ?? 0, "transaction", "transactions")}
+            </div>
 
             {dialogOpen && (
                 <TransactionDialog
@@ -251,6 +232,6 @@ export function TransactionsPage() {
                 />
             )}
             {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}
-        </main>
+        </Page>
     );
 }

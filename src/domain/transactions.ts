@@ -87,16 +87,53 @@ export function currentMonth(): string {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-export function monthLabel(month: string): string {
-    const [year, monthNumber] = month.split("-").map(Number);
-    return new Date(year, monthNumber - 1, 1).toLocaleDateString("en-US", {
-        month: "long",
-        year: "numeric",
-    });
-}
-
 export function shiftMonth(month: string, delta: number): string {
     const [year, monthNumber] = month.split("-").map(Number);
     const date = new Date(year, monthNumber - 1 + delta, 1);
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export type DateGroup = {
+    date: string;
+    transactions: FinanceTransaction[];
+};
+
+export function groupByDate(transactions: FinanceTransaction[]): DateGroup[] {
+    const groups: DateGroup[] = [];
+
+    for (const transaction of transactions) {
+        const last = groups.at(-1);
+        if (last?.date === transaction.date) {
+            last.transactions.push(transaction);
+        } else {
+            groups.push({ date: transaction.date, transactions: [transaction] });
+        }
+    }
+
+    return groups;
+}
+
+function dateOffset(value: string, days: number): string {
+    const date = new Date(`${value}T12:00:00`);
+    date.setDate(date.getDate() + days);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+        .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, "0"))
+        .join("-");
+}
+
+export function dayLabel(value: string, todayValue = today()): string {
+    if (value === todayValue) {
+        return "Today";
+    }
+    if (value === dateOffset(todayValue, -1)) {
+        return "Yesterday";
+    }
+
+    const sameYear = value.slice(0, 4) === todayValue.slice(0, 4);
+    return new Date(`${value}T12:00:00`).toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+        ...(sameYear ? {} : { year: "numeric" }),
+    });
 }

@@ -1,41 +1,159 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter/opsz.css";
+
+@theme {
+    --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+
+    --color-canvas: #f6f5f1;
+    --color-surface: #ffffff;
+    --color-raised: #fafaf9;
+    --color-overlay: #ffffff;
+    --color-line: #e7e5e4;
+    --color-line-strong: #d6d3d1;
+    --color-tint: #1c1917;
+
+    --color-fg: #33302d;
+    --color-fg-muted: #78716c;
+    --color-fg-subtle: #a8a29e;
+
+    --color-accent: #022c22;
+    --color-accent-hover: #065f46;
+    --color-accent-soft: #ecfdf5;
+    --color-on-accent: #ffffff;
+
+    --color-positive: #065f46;
+    --color-negative: #be123c;
+    --color-negative-soft: #fff1f2;
+    --color-warning: #92400e;
+    --color-warning-soft: #fffbeb;
+
+    --animate-fade-in: fade-in 180ms ease-out;
+    --animate-pop-in: pop-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    --animate-rise-in: rise-in 320ms cubic-bezier(0.16, 1, 0.3, 1);
+    --animate-toast-in: toast-in 280ms cubic-bezier(0.16, 1, 0.3, 1);
+    --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+
+    @keyframes fade-in {
+        from {
+            opacity: 0;
+        }
+    }
+
+    @keyframes pop-in {
+        from {
+            opacity: 0;
+            transform: translateY(4px) scale(0.98);
+        }
+    }
+
+    @keyframes rise-in {
+        from {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+    }
+
+    @keyframes toast-in {
+        from {
+            opacity: 0;
+            transform: translateY(12px) scale(0.97);
+        }
+    }
+
+    @keyframes shimmer {
+        0%,
+        100% {
+            opacity: 0.45;
+        }
+        50% {
+            opacity: 0.9;
+        }
+    }
+}
+
+@layer base {
+    :root {
+        color-scheme: light;
+        color: var(--color-fg);
+        background-color: var(--color-canvas);
+        font-optical-sizing: auto;
+        font-feature-settings: "cv11", "ss01", "ss03";
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+        min-width: 320px;
+        min-height: 100vh;
+        margin: 0;
+        background: var(--color-canvas);
+    }
+
+    button {
+        cursor: pointer;
+    }
+
+    button:disabled {
+        cursor: default;
+    }
+
+    :focus-visible {
+        outline: 1px solid var(--color-positive);
+        outline-offset: 2px;
+    }
+
+    ::selection {
+        background: rgb(16 185 129 / 0.22);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 1ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 1ms !important;
+        }
+    }
+}
 
 @layer components {
     .form-input {
-        @apply w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm text-stone-800 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-800/10;
+        @apply h-10 w-full rounded-xl border border-line bg-surface px-3.5 text-sm text-fg transition outline-none placeholder:text-fg-subtle hover:border-line-strong focus:border-positive/70;
     }
 
-    .button-primary {
-        @apply rounded-full bg-emerald-950 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-800;
+    .form-input[type="number"] {
+        -moz-appearance: textfield;
     }
 
-    .button-secondary {
-        @apply rounded-full border border-stone-300 bg-white px-5 py-2.5 text-sm font-medium text-stone-600 hover:bg-stone-50;
+    .form-input[type="number"]::-webkit-inner-spin-button,
+    .form-input[type="number"]::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
     }
-}
 
-:root {
-    font-family:
-        Inter,
-        ui-sans-serif,
-        system-ui,
-        -apple-system,
-        BlinkMacSystemFont,
-        "Segoe UI",
-        sans-serif;
-    color: #1c1917;
-    background: #f6f5f1;
-    font-synthesis: none;
-    text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-}
+    .form-check {
+        @apply size-4 shrink-0 cursor-pointer appearance-none rounded-[5px] border border-line-strong bg-surface bg-center bg-no-repeat transition hover:border-fg-subtle;
+    }
 
-body {
-    min-width: 320px;
-    min-height: 100vh;
-    margin: 0;
-}
-button {
-    cursor: pointer;
+    .form-check:checked {
+        @apply border-accent bg-accent;
+        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M4 8.5l2.6 2.5L12 5.5'/%3e%3c/svg%3e");
+    }
+
+    .form-check[type="radio"] {
+        @apply rounded-full;
+    }
+
+    .form-check[type="radio"]:checked {
+        @apply bg-surface;
+        background-image: radial-gradient(circle, var(--color-accent) 0 3.5px, transparent 4px);
+    }
+
+    .eyebrow {
+        @apply text-[11px] font-medium tracking-[0.08em] text-fg-muted uppercase;
+    }
 }
