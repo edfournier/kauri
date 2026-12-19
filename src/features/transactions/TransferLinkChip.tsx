@@ -40,7 +40,7 @@ export function TransferLinkChip({
                 disabled={disabled}
                 onClick={onUnlink}
                 aria-label={`Unlink the other side of ${transactionDescription}`}
-                className="grid size-6 shrink-0 place-items-center rounded-full text-fg-subtle transition hover:bg-tint/[0.08] hover:text-fg disabled:opacity-50"
+                className="grid size-6 shrink-0 place-items-center rounded-full text-fg-subtle transition hover:bg-tint/8 hover:text-fg disabled:opacity-50"
             >
                 <X aria-hidden="true" className="size-3.5" />
             </button>

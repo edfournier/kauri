@@ -25,7 +25,7 @@ export function AccountList({ accounts, onEdit, onDelete }: AccountListProps) {
                     return (
                         <li
                             key={account.id}
-                            className={`group grid ${columns} items-center gap-4 px-5 py-3 transition-colors hover:bg-tint/[0.022]`}
+                            className={`group grid ${columns} items-center gap-4 px-5 py-3 transition-colors hover:bg-tint/2`}
                         >
                             <span className="truncate text-sm font-medium text-fg">{account.name}</span>
                             <span className="text-sm text-fg">{accountNumber(account.link?.mask)}</span>

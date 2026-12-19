@@ -14,7 +14,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 const variantStyles: Record<ButtonVariant, string> = {
     primary: "bg-accent text-on-accent shadow-sm hover:bg-accent-hover",
     secondary: "border border-line-strong bg-surface text-fg hover:bg-raised",
-    ghost: "text-fg hover:bg-tint/[0.06]",
+    ghost: "text-fg hover:bg-tint/6",
     danger: "bg-negative text-on-accent shadow-sm hover:bg-negative/90",
 };
 
