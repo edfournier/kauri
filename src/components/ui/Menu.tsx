@@ -14,7 +14,7 @@ export function MenuOption({ checked, onClick, children }: MenuOptionProps) {
             role="menuitemradio"
             aria-checked={checked}
             onClick={onClick}
-            className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition outline-none hover:bg-tint/[0.045] focus-visible:bg-tint/[0.045] text-fg`}
+            className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition outline-none hover:bg-tint/4.5 focus-visible:bg-tint/4.5 text-fg`}
         >
             <span className="truncate">{children}</span>
             {checked && <Check aria-hidden="true" className="size-4 shrink-0 text-positive" />}

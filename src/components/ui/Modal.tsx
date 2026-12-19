@@ -59,7 +59,7 @@ export function Modal({ title, description, children, onClose, width = "max-w-lg
                             type="button"
                             onClick={onClose}
                             aria-label="Close dialog"
-                            className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-fg-subtle transition hover:bg-tint/[0.06] hover:text-fg"
+                            className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-fg-subtle transition hover:bg-tint/6 hover:text-fg"
                         >
                             <X aria-hidden="true" className="size-4" />
                         </button>

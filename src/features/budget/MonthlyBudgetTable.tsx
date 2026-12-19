@@ -51,7 +51,7 @@ type RowProps = {
 
 function Row({ label, plan, actualCents, difference }: RowProps) {
     return (
-        <tr className="border-t border-line/70 transition-colors hover:bg-tint/[0.022]">
+        <tr className="border-t border-line/70 transition-colors hover:bg-tint/2">
             <th scope="row" className={`py-3 text-left text-sm font-medium text-fg ${cell}`}>
                 <div className="truncate">{label}</div>
             </th>

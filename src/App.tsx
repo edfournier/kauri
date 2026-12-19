@@ -29,13 +29,13 @@ function NavLink({ to, label, icon: Icon }: NavItem) {
             title={label}
             className={linkClassName}
             activeProps={{ className: "bg-accent text-on-accent shadow-sm" }}
-            inactiveProps={{ className: "text-fg-muted hover:bg-tint/[0.05] hover:text-fg" }}
+            inactiveProps={{ className: "text-fg-muted hover:bg-tint/5 hover:text-fg" }}
         >
             {({ isActive }) => (
                 <>
                     <Icon
                         aria-hidden="true"
-                        className={`size-[17px] shrink-0 transition ${isActive ? "text-on-accent" : "text-fg-subtle group-hover:text-fg-muted"}`}
+                        className={`size-4.25 shrink-0 transition ${isActive ? "text-on-accent" : "text-fg-subtle group-hover:text-fg-muted"}`}
                     />
                     <span className="hidden md:inline">{label}</span>
                 </>

@@ -16,7 +16,7 @@ export function SelectionRow({ selected, control, children }: SelectionRowProps)
     return (
         <li>
             <label
-                className={`flex min-h-16 cursor-pointer items-center gap-3 px-4 py-2.5 text-sm transition ${selected ? "bg-accent-soft/60 shadow-[inset_2px_0_0_var(--color-positive)]" : "hover:bg-tint/[0.025]"}`}
+                className={`flex min-h-16 cursor-pointer items-center gap-3 px-4 py-2.5 text-sm transition ${selected ? "bg-accent-soft/60 shadow-[inset_2px_0_0_var(--color-positive)]" : "hover:bg-tint/2.5"}`}
             >
                 {control}
                 {children}

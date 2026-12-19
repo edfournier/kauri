@@ -14,7 +14,7 @@ const variantStyles = {
 };
 
 const toneStyles = {
-    default: "text-fg-subtle hover:bg-tint/[0.06] hover:text-fg",
+    default: "text-fg-subtle hover:bg-tint/6 hover:text-fg",
     danger: "text-fg-subtle hover:bg-negative-soft hover:text-negative",
 };
 

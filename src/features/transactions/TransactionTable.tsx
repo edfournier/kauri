@@ -60,7 +60,7 @@ export function TransactionTable({
                                 return (
                                     <li
                                         key={transaction.id}
-                                        className={`grid grid-cols-1 items-center gap-3 px-5 py-3 transition-colors hover:bg-tint/[0.022] md:gap-6 ${rowColumns} ${saving ? "opacity-70" : ""}`}
+                                        className={`grid grid-cols-1 items-center gap-3 px-5 py-3 transition-colors hover:bg-tint/2 md:gap-6 ${rowColumns} ${saving ? "opacity-70" : ""}`}
                                     >
                                         <TransactionIdentity
                                             transaction={transaction}
