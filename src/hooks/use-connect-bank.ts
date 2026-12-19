@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { usePlaidLink } from "react-plaid-link";
-import type { BankConnection } from "../../gen/bindings";
-import { useBankMutations } from "../../hooks/use-banks";
+import type { BankConnection } from "../gen/bindings";
+import { useBankMutations } from "./use-banks";
 
 function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : undefined;

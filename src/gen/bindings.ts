@@ -16,7 +16,6 @@ export const commands = {
 	getMonthlyPlan: (month: string, options?: InvokeOptions) => __TAURI_INVOKE<MonthlyPlan>("get_monthly_plan", { month }, options),
 	setCategoryPlan: (month: string, categoryId: string, amountCents: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_category_plan", { month, categoryId, amountCents }, options),
 	listTransactions: (query: TransactionQuery, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions", { query }, options),
-	listTransactionsForYear: (year: number, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transactions_for_year", { year }, options),
 	createTransaction: (transaction: NewTransaction, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("create_transaction", { transaction }, options),
 	classifyTransaction: (transactionId: string, classification: TransactionClassification, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("classify_transaction", { transactionId, classification }, options),
 	listTransferCandidates: (transactionId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transfer_candidates", { transactionId }, options),
@@ -206,7 +205,7 @@ export type PlaidLinkToken = {
 export type PlaidSettings = {
 	configured: boolean,
 	environment?: PlaidEnvironment | null,
-	clientIdHint?: string | null,
+	clientId?: string | null,
 };
 
 export type TransactionClassification = { kind: "uncategorized" } | {

@@ -1,15 +1,26 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
 
 type ModalProps = {
     title: string;
+    description?: ReactNode;
     children: ReactNode;
     onClose: () => void;
     width?: string;
 };
 
-export function Modal({ title, children, onClose, width = "max-w-lg" }: ModalProps) {
+export function Modal({ title, description, children, onClose, width = "max-w-lg" }: ModalProps) {
     const titleId = useId();
+    const panelRef = useRef<HTMLElement>(null);
+
+    useEffect(() => {
+        const panel = panelRef.current;
+        if (panel && !panel.contains(document.activeElement)) {
+            panel.focus({ preventScroll: true });
+        }
+    }, []);
 
     useEffect(() => {
         function handleEscape(event: KeyboardEvent) {
@@ -22,9 +33,9 @@ export function Modal({ title, children, onClose, width = "max-w-lg" }: ModalPro
         return () => document.removeEventListener("keydown", handleEscape);
     }, [onClose]);
 
-    return (
+    return createPortal(
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/35 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-tint/35 p-4 backdrop-blur-[2px]"
             onMouseDown={(event) => {
                 if (event.target === event.currentTarget) {
                     onClose();
@@ -32,25 +43,40 @@ export function Modal({ title, children, onClose, width = "max-w-lg" }: ModalPro
             }}
         >
             <section
+                ref={panelRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className={`max-h-[90vh] w-full ${width} overflow-y-auto rounded-3xl bg-[#fffefa] p-6 shadow-2xl sm:p-8`}
+                tabIndex={-1}
+                className={`relative max-h-[90vh] w-full ${width} animate-pop-in overflow-y-auto outline-none rounded-2xl border border-line bg-surface p-6 shadow-2xl`}
             >
-                <div className="mb-6 flex items-center justify-between gap-4">
-                    <h2 id={titleId} className="text-xl font-semibold text-stone-900">
-                        {title}
-                    </h2>
-                    <button
-                        onClick={onClose}
-                        aria-label="Close dialog"
-                        className="rounded-full p-2 text-stone-500 hover:bg-stone-100"
-                    >
-                        ×
-                    </button>
-                </div>
+                <header className="mb-6">
+                    <div className="flex items-start justify-between gap-4">
+                        <h2 id={titleId} className="min-w-0 text-[17px] font-semibold tracking-[-0.015em] text-fg">
+                            {title}
+                        </h2>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            aria-label="Close dialog"
+                            className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-fg-subtle transition hover:bg-tint/[0.06] hover:text-fg"
+                        >
+                            <X aria-hidden="true" className="size-4" />
+                        </button>
+                    </div>
+                    {description && <div className="mt-1.5 text-sm leading-6 text-fg-muted">{description}</div>}
+                </header>
                 {children}
             </section>
+        </div>,
+        document.body,
+    );
+}
+
+export function ModalFooter({ children }: { children: ReactNode }) {
+    return (
+        <div className="sticky -bottom-6 -mx-6 -mb-6 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-b-2xl border-t border-line bg-raised px-6 py-4">
+            {children}
         </div>
     );
 }

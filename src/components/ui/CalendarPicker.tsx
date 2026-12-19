@@ -76,17 +76,17 @@ export function CalendarPicker({ mode, value, ariaLabel, onChange }: CalendarPic
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 onClick={toggleOpen}
-                className="form-input flex h-11 items-center justify-between text-left"
+                className="form-input flex items-center justify-between gap-2 text-left aria-expanded:border-line-strong"
             >
-                <span>{formatValue(value, mode)}</span>
-                <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-stone-500" />
+                <span className="truncate">{formatValue(value, mode)}</span>
+                <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-fg-subtle" />
             </button>
             {open && (
                 <DropdownPopover
                     anchorRef={buttonRef}
                     minWidth={mode === "date" ? 300 : 280}
                     scrollable={false}
-                    className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xl"
+                    className="p-4"
                     onClose={() => setOpen(false)}
                 >
                     {mode === "month" ? (
@@ -96,16 +96,16 @@ export function CalendarPicker({ mode, value, ariaLabel, onChange }: CalendarPic
                                     type="button"
                                     aria-label="Previous year"
                                     onClick={() => changeDisplayedMonth(-12)}
-                                    className="grid size-8 place-items-center rounded-full text-stone-600 hover:bg-stone-100"
+                                    className="grid size-8 place-items-center rounded-full text-fg-muted transition hover:bg-tint/[0.06] hover:text-fg"
                                 >
                                     <ChevronLeft aria-hidden="true" className="size-4" />
                                 </button>
-                                <div className="text-sm font-semibold text-stone-800">{year}</div>
+                                <div className="text-sm font-medium text-fg">{year}</div>
                                 <button
                                     type="button"
                                     aria-label="Next year"
                                     onClick={() => changeDisplayedMonth(12)}
-                                    className="grid size-8 place-items-center rounded-full text-stone-600 hover:bg-stone-100"
+                                    className="grid size-8 place-items-center rounded-full text-fg-muted transition hover:bg-tint/[0.06] hover:text-fg"
                                 >
                                     <ChevronRight aria-hidden="true" className="size-4" />
                                 </button>
@@ -116,7 +116,7 @@ export function CalendarPicker({ mode, value, ariaLabel, onChange }: CalendarPic
                                         key={name}
                                         type="button"
                                         onClick={() => selectMonth(index)}
-                                        className={`rounded-lg px-2 py-2 text-sm transition hover:bg-emerald-50 ${index === monthIndex ? "bg-emerald-950 font-medium text-white hover:bg-emerald-800" : "text-stone-700"}`}
+                                        className={`rounded-lg px-2 py-2 text-sm transition ${index === monthIndex ? "bg-accent font-medium text-on-accent hover:bg-accent-hover" : "text-fg-muted hover:bg-tint/[0.06] hover:text-fg"}`}
                                     >
                                         {name}
                                     </button>
@@ -130,11 +130,11 @@ export function CalendarPicker({ mode, value, ariaLabel, onChange }: CalendarPic
                                     type="button"
                                     aria-label="Previous month"
                                     onClick={() => changeDisplayedMonth(-1)}
-                                    className="grid size-8 place-items-center rounded-full text-stone-600 hover:bg-stone-100"
+                                    className="grid size-8 place-items-center rounded-full text-fg-muted transition hover:bg-tint/[0.06] hover:text-fg"
                                 >
                                     <ChevronLeft aria-hidden="true" className="size-4" />
                                 </button>
-                                <div className="text-sm font-semibold text-stone-800">
+                                <div className="text-sm font-medium text-fg">
                                     {new Date(year, monthIndex, 1).toLocaleDateString("en-US", {
                                         month: "long",
                                         year: "numeric",
@@ -144,12 +144,12 @@ export function CalendarPicker({ mode, value, ariaLabel, onChange }: CalendarPic
                                     type="button"
                                     aria-label="Next month"
                                     onClick={() => changeDisplayedMonth(1)}
-                                    className="grid size-8 place-items-center rounded-full text-stone-600 hover:bg-stone-100"
+                                    className="grid size-8 place-items-center rounded-full text-fg-muted transition hover:bg-tint/[0.06] hover:text-fg"
                                 >
                                     <ChevronRight aria-hidden="true" className="size-4" />
                                 </button>
                             </div>
-                            <div className="mb-1 grid grid-cols-7 text-center text-xs font-medium text-stone-400">
+                            <div className="mb-1 grid grid-cols-7 text-center text-xs font-medium text-fg-muted">
                                 {weekdays.map((weekday) => (
                                     <span key={weekday} className="py-2">
                                         {weekday}
@@ -169,7 +169,7 @@ export function CalendarPicker({ mode, value, ariaLabel, onChange }: CalendarPic
                                             type="button"
                                             aria-pressed={isSelected}
                                             onClick={() => selectDate(day)}
-                                            className={`mx-auto grid size-9 place-items-center rounded-full text-sm transition hover:bg-emerald-50 ${isSelected ? "bg-emerald-950 font-medium text-white hover:bg-emerald-800" : "text-stone-700"}`}
+                                            className={`mx-auto grid size-9 place-items-center rounded-full text-sm tabular-nums transition ${isSelected ? "bg-accent font-medium text-on-accent hover:bg-accent-hover" : "text-fg-muted hover:bg-tint/[0.06] hover:text-fg"}`}
                                         >
                                             {day}
                                         </button>

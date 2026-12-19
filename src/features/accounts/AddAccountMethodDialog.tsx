@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Landmark, PenLine } from "lucide-react";
+import { ChevronRight, Landmark, PenLine } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Modal } from "../../components/ui/Modal";
 
 type AddAccountMethodDialogProps = {
@@ -10,16 +10,17 @@ type AddAccountMethodDialogProps = {
 
 export function AddAccountMethodDialog({ onManual, onPlaid, onClose }: AddAccountMethodDialogProps) {
     return (
-        <Modal title="Add account" onClose={onClose}>
-            <div className="space-y-3">
+        <Modal title="Add account" description="Choose how this account gets its transactions." onClose={onClose}>
+            <div className="space-y-2.5">
                 <MethodButton
-                    icon={<Landmark aria-hidden="true" className="size-5" />}
+                    icon={Landmark}
                     title="Connect a bank"
                     description="Sign in through Plaid and choose which accounts to add."
+                    featured
                     onClick={onPlaid}
                 />
                 <MethodButton
-                    icon={<PenLine aria-hidden="true" className="size-5" />}
+                    icon={PenLine}
                     title="Add it yourself"
                     description="For cash or any account you track by hand."
                     onClick={onManual}
@@ -30,26 +31,33 @@ export function AddAccountMethodDialog({ onManual, onPlaid, onClose }: AddAccoun
 }
 
 type MethodButtonProps = {
-    icon: ReactNode;
+    icon: LucideIcon;
     title: string;
     description: string;
+    featured?: boolean;
     onClick: () => void;
 };
 
-function MethodButton({ icon, title, description, onClick }: MethodButtonProps) {
+function MethodButton({ icon: Icon, title, description, featured = false, onClick }: MethodButtonProps) {
     return (
         <button
             type="button"
             onClick={onClick}
-            className="flex w-full items-start gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-4 text-left transition hover:border-emerald-700 hover:bg-emerald-50/40"
+            className="group flex w-full items-center gap-4 rounded-xl border border-line bg-surface p-4 text-left transition hover:border-positive/50 hover:bg-accent-soft/40"
         >
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-900">
-                {icon}
+            <span
+                className={`grid size-11 shrink-0 place-items-center rounded-xl border ${featured ? "border-positive/15 bg-accent-soft text-positive" : "border-line-strong bg-raised text-fg-muted"}`}
+            >
+                <Icon aria-hidden="true" className="size-5" />
             </span>
-            <span>
-                <span className="block text-sm font-semibold text-stone-900">{title}</span>
-                <span className="mt-1 block text-sm text-stone-500">{description}</span>
+            <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-fg">{title}</span>
+                <span className="mt-1 block text-[13px] text-fg-muted">{description}</span>
             </span>
+            <ChevronRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-fg-subtle transition group-hover:translate-x-0.5 group-hover:text-positive"
+            />
         </button>
     );
 }

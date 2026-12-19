@@ -37,7 +37,6 @@ export interface AccountService {
 
 export interface TransactionService {
     listTransactions(filters: TransactionFilters): Promise<FinanceTransaction[]>;
-    listTransactionsForYear(year: number): Promise<FinanceTransaction[]>;
     createTransaction(transaction: NewTransaction): Promise<FinanceTransaction>;
     classifyTransaction(transactionId: string, classification: TransactionClassification): Promise<FinanceTransaction>;
     listTransferCandidates(transactionId: string): Promise<FinanceTransaction[]>;

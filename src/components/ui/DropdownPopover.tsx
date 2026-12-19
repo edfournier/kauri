@@ -6,7 +6,7 @@ type DropdownPopoverProps = {
     anchorRef: RefObject<HTMLElement | null>;
     minWidth?: number;
     scrollable?: boolean;
-    className: string;
+    className?: string;
     onClose: () => void;
     children: ReactNode;
 };
@@ -22,7 +22,7 @@ export function DropdownPopover({
     anchorRef,
     minWidth,
     scrollable = true,
-    className,
+    className = "",
     onClose,
     children,
 }: DropdownPopoverProps) {
@@ -90,7 +90,7 @@ export function DropdownPopover({
     return createPortal(
         <div
             ref={menuRef}
-            className={`fixed z-70 ${scrollable ? "overflow-y-auto" : "overflow-visible"} ${className}`}
+            className={`fixed z-70 animate-pop-in rounded-xl border border-line bg-overlay shadow-xl ${scrollable ? "overflow-y-auto" : "overflow-visible"} ${className}`}
             style={{
                 top: position?.top ?? 0,
                 left: position?.left ?? 0,

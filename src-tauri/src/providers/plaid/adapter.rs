@@ -28,8 +28,8 @@ pub struct PlaidProvider {
 
 fn missing_keys_message(environment: PlaidEnvironment) -> &'static str {
     match environment {
-        PlaidEnvironment::Sandbox => "Add your Plaid Sandbox keys in Settings to sync this bank.",
-        PlaidEnvironment::Production => "Add your Plaid Production keys in Settings to sync this bank.",
+        PlaidEnvironment::Sandbox => "Add your Plaid Sandbox credentials in Settings to sync this bank.",
+        PlaidEnvironment::Production => "Add your Plaid Production credentials in Settings to sync this bank.",
     }
 }
 
@@ -287,7 +287,7 @@ mod tests {
 
         let error = provider.start_link("local").await.unwrap_err();
 
-        assert!(error.message.contains("Add your Plaid keys"));
+        assert!(error.message.contains("Add your Plaid credentials"));
     }
 
     #[tokio::test]
@@ -352,7 +352,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(missing_keys.message.contains("Add your Plaid keys"));
+        assert!(missing_keys.message.contains("Add your Plaid credentials"));
         assert!(blank_token.message.contains("Try connecting again"));
         assert!(configured.api.exchanged_public_tokens.lock().unwrap().is_empty());
     }

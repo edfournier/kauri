@@ -13,7 +13,7 @@ export class StubPlaidSettingsService implements PlaidSettingsService {
         return {
             configured: credentials !== null,
             environment: credentials?.environment,
-            clientIdHint: credentials ? `…${credentials.clientId.slice(-4)}` : undefined,
+            clientId: credentials?.clientId,
         };
     }
 

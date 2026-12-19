@@ -1,10 +1,15 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import type { Account, BudgetCategory, FinanceTransaction } from "../../gen/bindings";
-import { Modal } from "../../components/ui/Modal";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Modal, ModalFooter } from "../../components/ui/Modal";
+import { Money } from "../../components/ui/Money";
+import { Skeleton } from "../../components/ui/Skeleton";
 import { SelectionList, SelectionRow } from "../../components/ui/SelectionList";
 import { accountName } from "../../domain/accounts";
-import { displayDate, formatSignedMoney } from "../../domain/transactions";
+import { displayDate } from "../../domain/transactions";
+import { TransactionIdentity } from "./TransactionIdentity";
 import { useTransferCandidates } from "../../hooks/use-transactions";
 
 type TransferLinkDialogProps = {
@@ -48,81 +53,92 @@ export function TransferLinkDialog({
     }
 
     return (
-        <Modal title="Link transfer" onClose={onClose} width="max-w-4xl">
+        <Modal
+            title="Link transfer"
+            description={options.length > 0 ? "Select the other side of this transfer." : undefined}
+            onClose={onClose}
+            width="max-w-4xl"
+        >
             <form onSubmit={submit} className="space-y-4">
-                {options.length > 0 && (
-                    <p className="text-sm leading-6 text-stone-500">Select the other side of this transfer.</p>
-                )}
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-3">
+                    <TransactionIdentity
+                        transaction={transaction}
+                        accountName={`${accountName(accounts, transaction.accountId)} · ${displayDate(transaction.date)}`}
+                    />
+                    <Money cents={transaction.amountCents} signed className="text-sm font-medium text-fg" />
+                </div>
 
                 {candidates.isPending ? (
-                    <p className="text-sm text-stone-500">Looking for the other side…</p>
+                    <div aria-label="Looking for the other side" className="space-y-2">
+                        <Skeleton className="h-16 w-full rounded-xl" />
+                        <Skeleton className="h-16 w-full rounded-xl" />
+                    </div>
                 ) : options.length ? (
                     <SelectionList>
                         {options.map((candidate) => {
                             const selected = candidate.id === selectedId;
                             return (
-                                <SelectionRow key={candidate.id} selected={selected}>
-                                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm">
+                                <SelectionRow
+                                    key={candidate.id}
+                                    selected={selected}
+                                    control={
                                         <input
                                             type="radio"
                                             name="transfer-counterpart"
+                                            aria-label={candidate.description}
                                             checked={selected}
                                             onChange={() => setChosenId(candidate.id)}
-                                            className="size-4 shrink-0 accent-emerald-800"
+                                            className="form-check"
                                         />
-                                        <span title={candidate.description} className="truncate text-stone-800">
-                                            {candidate.description}
-                                        </span>
-                                    </label>
+                                    }
+                                >
+                                    <span
+                                        title={candidate.description}
+                                        className="min-w-0 flex-1 truncate font-medium text-fg"
+                                    >
+                                        {candidate.description}
+                                    </span>
 
-                                    <span className="w-28 shrink-0 truncate text-xs text-stone-500">
+                                    <span className="w-32 shrink-0 truncate text-xs text-fg">
                                         {accountName(accounts, candidate.accountId)}
                                     </span>
 
-                                    <span className="w-24 shrink-0 text-xs text-stone-500">
+                                    <span className="w-24 shrink-0 text-xs text-fg tabular-nums">
                                         {displayDate(candidate.date)}
                                     </span>
 
-                                    <span className="w-24 shrink-0 truncate text-xs text-stone-500">
+                                    <span className="w-28 shrink-0 truncate text-xs text-fg">
                                         {categoryLabel(candidate)}
                                     </span>
 
-                                    <span className="w-24 shrink-0 text-right text-sm text-stone-700 tabular-nums">
-                                        {formatSignedMoney(candidate.amountCents)}
-                                    </span>
+                                    <Money
+                                        cents={candidate.amountCents}
+                                        signed
+                                        className="w-28 shrink-0 text-right text-sm font-medium text-fg"
+                                    />
                                 </SelectionRow>
                             );
                         })}
                     </SelectionList>
                 ) : (
                     !candidates.error && (
-                        <p className="text-sm text-stone-500">
+                        <Alert tone="info">
                             No transaction in another account has the opposite amount. You can link it later, for
                             example once the other account is added.
-                        </p>
+                        </Alert>
                     )
                 )}
 
-                {shownError && (
-                    <p role="alert" className="text-xs text-rose-700">
-                        {shownError.message}
-                    </p>
-                )}
+                {shownError && <Alert>{shownError.message}</Alert>}
 
-                <div className="flex justify-end gap-2 pt-2">
-                    <button type="button" onClick={onClose} className="button-secondary">
-                        {options.length ? "Cancel" : "Close"}
-                    </button>
+                <ModalFooter>
+                    <Button onClick={onClose}>{options.length ? "Cancel" : "Close"}</Button>
                     {options.length > 0 && (
-                        <button
-                            type="submit"
-                            disabled={linking || !selectedId}
-                            className="button-primary disabled:opacity-50"
-                        >
+                        <Button type="submit" variant="primary" disabled={linking || !selectedId}>
                             {linking ? "Linking…" : "Link"}
-                        </button>
+                        </Button>
                     )}
-                </div>
+                </ModalFooter>
             </form>
         </Modal>
     );

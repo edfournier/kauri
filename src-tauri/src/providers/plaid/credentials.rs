@@ -50,6 +50,6 @@ impl PlaidCredentialSource {
     pub(super) async fn required_credentials(&self) -> AppResult<PlaidCredentials> {
         self.credentials()
             .await?
-            .ok_or_else(|| AppError::new("Add your Plaid keys in Settings first."))
+            .ok_or_else(|| AppError::new("Add your Plaid credentials in Settings first."))
     }
 }

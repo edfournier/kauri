@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { DropdownPopover } from "./DropdownPopover";
+import { MenuOption } from "./Menu";
 import { ChevronDown } from "lucide-react";
 
 export type DropdownOption = {
@@ -44,33 +45,30 @@ export function FilterDropdown({
                         setOpen(false);
                     }
                 }}
-                className="flex h-11 w-full items-center justify-between rounded-xl border border-stone-200 bg-white px-3 text-sm text-stone-800 outline-none transition hover:border-stone-300 focus-visible:border-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-800/10"
+                className="flex h-10 w-full items-center justify-between rounded-xl border border-line bg-surface px-3.5 text-sm text-fg transition outline-none hover:border-line-strong focus-visible:border-positive/70 aria-expanded:border-line-strong"
             >
                 <span className="truncate">{selectedOption?.label ?? "Select an option"}</span>
-                <ChevronDown aria-hidden="true" className="ml-2 size-4 shrink-0 text-stone-600" />
+                <ChevronDown aria-hidden="true" className="ml-2 size-4 shrink-0 text-fg-subtle" />
             </button>
             {open && (
                 <DropdownPopover
                     anchorRef={buttonRef}
                     scrollable={scrollable}
-                    className="rounded-xl border border-stone-200 bg-white p-1.5 shadow-xl"
+                    className="p-1.5"
                     onClose={() => setOpen(false)}
                 >
                     <div role="menu">
                         {options.map((option) => (
-                            <button
+                            <MenuOption
                                 key={option.value}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={option.value === value}
+                                checked={option.value === value}
                                 onClick={() => {
                                     onChange(option.value);
                                     setOpen(false);
                                 }}
-                                className={`w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-emerald-800 ${option.value === value ? "bg-stone-100 font-medium text-stone-900" : "text-stone-700"}`}
                             >
                                 {option.label}
-                            </button>
+                            </MenuOption>
                         ))}
                     </div>
                 </DropdownPopover>

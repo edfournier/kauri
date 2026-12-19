@@ -11,7 +11,10 @@ import { categoryGroupsFor, today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
-import { Modal } from "../../components/ui/Modal";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Modal, ModalFooter } from "../../components/ui/Modal";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 
 const directions: { value: TransactionDirection; label: string; placeholder: string }[] = [
     { value: "out", label: "Money out", placeholder: "e.g. Grocery store" },
@@ -105,21 +108,18 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
     }
 
     return (
-        <Modal title="Add a transaction" onClose={onClose}>
-            <form onSubmit={submit} className="space-y-4">
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
-                    {directions.map((option) => (
-                        <button
-                            type="button"
-                            key={option.value}
-                            aria-pressed={direction === option.value}
-                            onClick={() => chooseDirection(option.value)}
-                            className={`rounded-lg py-2 text-xs font-medium ${direction === option.value ? "bg-white text-emerald-950 shadow-sm" : "text-stone-500"}`}
-                        >
-                            {option.label}
-                        </button>
-                    ))}
-                </div>
+        <Modal
+            title="Add a transaction"
+            description="For a refund, choose Money in and the expense category it came back to. For money moved between your own accounts, choose Transfer."
+            onClose={onClose}
+        >
+            <form onSubmit={submit} className="space-y-5">
+                <SegmentedControl
+                    value={direction}
+                    options={directions}
+                    ariaLabel="Direction"
+                    onChange={chooseDirection}
+                />
                 <Field label="Description">
                     <input
                         autoFocus
@@ -133,7 +133,9 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                 <div className="grid grid-cols-2 gap-3">
                     <Field label="Amount">
                         <div className="relative">
-                            <span className="absolute top-1/2 left-3 -translate-y-1/2 text-sm text-stone-400">$</span>
+                            <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-sm text-fg">
+                                $
+                            </span>
                             <input
                                 required
                                 type="number"
@@ -142,7 +144,7 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                                 value={amount}
                                 onChange={(event) => setAmount(event.target.value)}
                                 placeholder="0.00"
-                                className="form-input pl-7"
+                                className="form-input pl-7 tabular-nums"
                             />
                         </div>
                     </Field>
@@ -165,7 +167,7 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                             options={accounts.map((account) => ({ value: account.id, label: account.name }))}
                         />
                     ) : (
-                        <p className="text-sm text-stone-500">Add an account on the Accounts page first.</p>
+                        <p className="text-sm font-normal text-fg-muted">Add an account on the Accounts page first.</p>
                     )}
                 </Field>
                 <Field label="Category">
@@ -181,23 +183,13 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                         ]}
                     />
                 </Field>
-                {error && (
-                    <p role="alert" className="text-xs text-rose-700">
-                        {error}
-                    </p>
-                )}
-                <p className="text-xs leading-5 text-stone-500">
-                    For a refund, choose Money in and the expense category it came back to. For money moved between your
-                    own accounts, choose Transfer.
-                </p>
-                <div className="flex justify-end gap-2 pt-2">
-                    <button type="button" onClick={onClose} className="button-secondary">
-                        Cancel
-                    </button>
-                    <button type="submit" disabled={!accounts.length} className="button-primary disabled:opacity-50">
+                {error && <Alert>{error}</Alert>}
+                <ModalFooter>
+                    <Button onClick={onClose}>Cancel</Button>
+                    <Button type="submit" variant="primary" disabled={!accounts.length}>
                         Save transaction
-                    </button>
-                </div>
+                    </Button>
+                </ModalFooter>
             </form>
         </Modal>
     );

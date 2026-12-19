@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
-import { Modal } from "../../components/ui/Modal";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Modal, ModalFooter } from "../../components/ui/Modal";
 import { accountTypeLabels } from "../../domain/accounts";
 import type { Account, AccountDetails, AccountType } from "../../gen/bindings";
 
@@ -36,9 +38,9 @@ export function AccountDialog({ account, saving, error, onClose, onSave }: Accou
     const shownError = validationError || error;
 
     return (
-        <Modal title={account ? "Edit account" : "Add account"} onClose={onClose}>
-            <form onSubmit={submit} className="space-y-4">
-                <Field label="Account name">
+        <Modal title={account ? "Edit account" : "Add account"} onClose={onClose} width="max-w-md">
+            <form onSubmit={submit} className="space-y-5">
+                <Field label="Account name" hint={connected ? "Connected accounts keep their bank’s name." : undefined}>
                     <input
                         autoFocus={!connected}
                         required
@@ -50,11 +52,8 @@ export function AccountDialog({ account, saving, error, onClose, onSave }: Accou
                             setValidationError("");
                         }}
                         placeholder="e.g. Everyday checking"
-                        className={`form-input ${connected ? "bg-stone-50 text-stone-500" : ""}`}
+                        className={`form-input ${connected ? "cursor-default border-dashed text-fg-muted hover:border-line focus:border-line" : ""}`}
                     />
-                    {connected && (
-                        <p className="mt-1.5 text-xs text-stone-500">Connected accounts keep their bank&apos;s name.</p>
-                    )}
                 </Field>
                 <Field label="Type">
                     <FilterDropdown
@@ -66,19 +65,13 @@ export function AccountDialog({ account, saving, error, onClose, onSave }: Accou
                         onChange={(value) => setAccountType(value as AccountType)}
                     />
                 </Field>
-                {shownError && (
-                    <p role="alert" className="text-xs text-rose-700">
-                        {shownError}
-                    </p>
-                )}
-                <div className="flex justify-end gap-2 pt-2">
-                    <button type="button" onClick={onClose} className="button-secondary">
-                        Cancel
-                    </button>
-                    <button type="submit" disabled={saving} className="button-primary disabled:opacity-50">
+                {shownError && <Alert>{shownError}</Alert>}
+                <ModalFooter>
+                    <Button onClick={onClose}>Cancel</Button>
+                    <Button type="submit" variant="primary" disabled={saving}>
                         {account ? "Save account" : "Add account"}
-                    </button>
-                </div>
+                    </Button>
+                </ModalFooter>
             </form>
         </Modal>
     );

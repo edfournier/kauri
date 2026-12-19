@@ -7,7 +7,6 @@ import { useServices } from "./use-services";
 export const transactionKeys = {
     all: ["transactions"] as const,
     list: (filters: TransactionFilters) => ["transactions", filters] as const,
-    year: (year: number) => ["transactions", "year", year] as const,
     transferCandidates: (transactionId: string) => ["transactions", "transfer-candidates", transactionId] as const,
 };
 
@@ -16,14 +15,6 @@ export function useTransactions(filters: TransactionFilters) {
     return useQuery({
         queryKey: transactionKeys.list(filters),
         queryFn: () => service.listTransactions(filters),
-    });
-}
-
-export function useTransactionsForYear(year: number) {
-    const { transactions: service } = useServices();
-    return useQuery({
-        queryKey: transactionKeys.year(year),
-        queryFn: () => service.listTransactionsForYear(year),
     });
 }
 

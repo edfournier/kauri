@@ -225,7 +225,7 @@ export class StubBankService implements BankService {
     private requireEnvironment() {
         const environment = this.plaidSettings.environment();
         if (!environment) {
-            throw new Error("Add your Plaid keys in Settings first.");
+            throw new Error("Add your Plaid credentials in Settings first.");
         }
         return environment;
     }

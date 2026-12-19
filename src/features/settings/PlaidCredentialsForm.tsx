@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
 import { Field } from "../../components/ui/Field";
 import type { PlaidCredentialsInput, PlaidEnvironment } from "../../gen/bindings";
 
@@ -47,25 +49,25 @@ export function PlaidCredentialsForm({
     return (
         <form onSubmit={submit} className="space-y-5">
             <fieldset>
-                <legend className="mb-2.5 text-xs font-medium text-stone-700">Environment</legend>
+                <legend className="mb-2 text-[13px] font-medium text-fg-muted">Environment</legend>
                 <div className="grid gap-2 sm:grid-cols-2">
                     {environments.map((option) => (
                         <label
                             key={option.value}
-                            className={`flex cursor-pointer flex-col rounded-xl border px-4 py-3 text-sm transition ${environment === option.value ? "border-emerald-700 bg-emerald-50/60" : "border-stone-200 hover:bg-stone-50"}`}
+                            className={`flex cursor-pointer flex-col rounded-xl border px-4 py-3.5 text-sm transition ${environment === option.value ? "border-positive/60 bg-accent-soft/60" : "border-line bg-surface hover:border-line-strong"}`}
                         >
-                            <span className="flex items-center gap-2 font-medium text-stone-800">
+                            <span className="flex items-center gap-2.5 font-medium text-fg">
                                 <input
                                     type="radio"
                                     name="plaid-environment"
                                     value={option.value}
                                     checked={environment === option.value}
                                     onChange={() => setEnvironment(option.value)}
-                                    className="accent-emerald-800"
+                                    className="form-check"
                                 />
                                 {option.label}
                             </span>
-                            <span className="mt-1 pl-5 text-xs text-stone-500">{option.description}</span>
+                            <span className="mt-1.5 pl-6.5 text-xs text-fg-muted">{option.description}</span>
                         </label>
                     ))}
                 </div>
@@ -101,21 +103,13 @@ export function PlaidCredentialsForm({
                 </Field>
             </div>
 
-            {message && (
-                <p role="alert" className="text-xs text-rose-700">
-                    {message}
-                </p>
-            )}
+            {message && <Alert>{message}</Alert>}
 
-            <div className="flex justify-end gap-2">
-                {onCancel && (
-                    <button type="button" onClick={onCancel} className="button-secondary">
-                        Cancel
-                    </button>
-                )}
-                <button type="submit" disabled={saving} className="button-primary disabled:opacity-50">
-                    {saving ? "Saving…" : "Save keys"}
-                </button>
+            <div className="flex justify-end gap-2 border-t border-line pt-5">
+                {onCancel && <Button onClick={onCancel}>Cancel</Button>}
+                <Button type="submit" variant="primary" disabled={saving}>
+                    {saving ? "Saving…" : "Save credentials"}
+                </Button>
             </div>
         </form>
     );

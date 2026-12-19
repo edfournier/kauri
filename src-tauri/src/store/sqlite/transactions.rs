@@ -36,13 +36,12 @@ const LIST_MONTH_SQL: &str = concat!(
       ORDER BY t.date DESC, t.rowid DESC"
 );
 
-const LIST_YEAR_SQL: &str = concat!(
+#[cfg(test)]
+const LIST_ALL_SQL: &str = concat!(
     "SELECT ",
     columns!(),
     from_transactions!(),
-    "
-      WHERE t.date >= ?1 AND t.date < ?1 || '~'
-      ORDER BY t.date DESC, t.rowid DESC"
+    " ORDER BY t.date DESC, t.rowid DESC"
 );
 
 const GET_SQL: &str = concat!("SELECT ", columns!(), from_transactions!(), " WHERE t.id = ?1");
@@ -196,14 +195,6 @@ impl TransactionStore for SqliteStore {
         rows.into_iter().map(transaction).collect()
     }
 
-    async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>> {
-        let rows = sqlx::query_as::<_, TransactionRow>(LIST_YEAR_SQL)
-            .bind(format!("{year}-"))
-            .fetch_all(&self.pool)
-            .await?;
-        rows.into_iter().map(transaction).collect()
-    }
-
     async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>> {
         let row = sqlx::query_as::<_, TransactionRow>(GET_SQL)
             .bind(id)
@@ -346,6 +337,16 @@ impl TransactionStore for SqliteStore {
 }
 
 #[cfg(test)]
+impl SqliteStore {
+    pub(crate) async fn all_transactions(&self) -> AppResult<Vec<FinanceTransaction>> {
+        let rows = sqlx::query_as::<_, TransactionRow>(LIST_ALL_SQL)
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter().map(transaction).collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{AccountStore, CategoryStore};
@@ -439,7 +440,7 @@ mod tests {
 
         store.delete_account("wallet").await.unwrap();
 
-        assert!(store.list_transactions_for_year(2026).await.unwrap().is_empty());
+        assert!(store.all_transactions().await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -466,17 +467,6 @@ mod tests {
         let mut by_category = query("2026-12", "");
         by_category.category_id = Some("groceries".into());
         assert_eq!(store.list_transactions(&by_category).await.unwrap().len(), 2);
-    }
-
-    #[tokio::test]
-    async fn lists_a_whole_year() {
-        let store = seeded_store().await;
-        store
-            .insert_transaction(&transaction("4", "2025-12-31", "Last year", None))
-            .await
-            .unwrap();
-
-        assert_eq!(store.list_transactions_for_year(2026).await.unwrap().len(), 3);
     }
 
     #[tokio::test]

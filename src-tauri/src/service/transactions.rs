@@ -35,10 +35,6 @@ impl TransactionService {
         self.transactions.list_transactions(query).await
     }
 
-    pub async fn list_transactions_for_year(&self, year: i32) -> AppResult<Vec<FinanceTransaction>> {
-        self.transactions.list_transactions_for_year(year).await
-    }
-
     pub async fn create_transaction(&self, input: NewTransaction) -> AppResult<FinanceTransaction> {
         validated_date(&input.date)?;
 

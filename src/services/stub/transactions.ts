@@ -214,13 +214,6 @@ export class StubTransactionService implements TransactionService {
             );
     }
 
-    async listTransactionsForYear(year: number) {
-        await pause();
-        return this.transactions
-            .filter((transaction) => transaction.date.startsWith(`${year}-`))
-            .sort((a, b) => b.date.localeCompare(a.date));
-    }
-
     async createTransaction(input: NewTransaction) {
         await pause();
         if (!Number.isSafeInteger(input.amountCents) || input.amountCents === 0) {

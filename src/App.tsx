@@ -1,7 +1,7 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import type { LinkProps } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
-import { CalendarDays, Landmark, ReceiptText, Settings } from "lucide-react";
+import { ArrowLeftRight, Landmark, PieChart, Settings } from "lucide-react";
 import { Brand } from "./components/ui/Brand";
 
 type NavItem = {
@@ -11,15 +11,15 @@ type NavItem = {
 };
 
 const mainLinks: NavItem[] = [
-    { to: "/budget", label: "Budget", icon: CalendarDays },
-    { to: "/transactions", label: "Transactions", icon: ReceiptText },
+    { to: "/budget", label: "Budget", icon: PieChart },
+    { to: "/transactions", label: "Transactions", icon: ArrowLeftRight },
     { to: "/accounts", label: "Accounts", icon: Landmark },
 ];
 
 const settingsLink: NavItem = { to: "/settings", label: "Settings", icon: Settings };
 
 const linkClassName =
-    "flex items-center justify-center gap-3 rounded-xl px-2 py-2.5 text-sm font-medium transition md:justify-start md:px-3";
+    "group flex h-10 items-center justify-center gap-3 rounded-lg px-2 text-sm font-medium transition md:justify-start md:px-3";
 
 function NavLink({ to, label, icon: Icon }: NavItem) {
     return (
@@ -28,11 +28,18 @@ function NavLink({ to, label, icon: Icon }: NavItem) {
             aria-label={label}
             title={label}
             className={linkClassName}
-            activeProps={{ className: "bg-emerald-950 text-white" }}
-            inactiveProps={{ className: "text-stone-600 hover:bg-stone-100" }}
+            activeProps={{ className: "bg-accent text-on-accent shadow-sm" }}
+            inactiveProps={{ className: "text-fg-muted hover:bg-tint/[0.05] hover:text-fg" }}
         >
-            <Icon aria-hidden="true" className="size-5 shrink-0" />
-            <span className="hidden md:inline">{label}</span>
+            {({ isActive }) => (
+                <>
+                    <Icon
+                        aria-hidden="true"
+                        className={`size-[17px] shrink-0 transition ${isActive ? "text-on-accent" : "text-fg-subtle group-hover:text-fg-muted"}`}
+                    />
+                    <span className="hidden md:inline">{label}</span>
+                </>
+            )}
         </Link>
     );
 }
@@ -40,22 +47,29 @@ function NavLink({ to, label, icon: Icon }: NavItem) {
 function App() {
     return (
         <div className="flex min-h-screen">
-            <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-stone-200 bg-[#fffefa] px-2 py-4 md:w-56 md:px-4 md:py-6">
-                <div className="hidden md:block">
-                    <Brand />
+            <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-line bg-surface px-2 py-5 md:w-60 md:px-4 md:py-6">
+                <div className="flex justify-center md:justify-start md:px-2">
+                    <span className="hidden md:block">
+                        <Brand />
+                    </span>
+                    <span className="md:hidden">
+                        <Brand compact />
+                    </span>
                 </div>
-                <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-emerald-950 font-serif text-xl text-emerald-50 md:hidden">
-                    k
-                </div>
-                <nav aria-label="Main navigation" className="mt-8 flex flex-1 flex-col gap-2">
-                    {mainLinks.map((item) => (
-                        <NavLink key={item.label} {...item} />
-                    ))}
-                    <div className="mt-auto flex flex-col">
+
+                <nav aria-label="Main navigation" className="mt-10 flex flex-1 flex-col">
+                    <div className="eyebrow mb-2 hidden px-3 md:block">Menu</div>
+                    <div className="flex flex-col gap-0.5">
+                        {mainLinks.map((item) => (
+                            <NavLink key={item.label} {...item} />
+                        ))}
+                    </div>
+                    <div className="mt-auto flex flex-col border-t border-line pt-4">
                         <NavLink {...settingsLink} />
                     </div>
                 </nav>
             </aside>
+
             <div className="min-w-0 flex-1">
                 <Outlet />
             </div>

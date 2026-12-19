@@ -2,7 +2,10 @@ import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import type { DropdownOption } from "../../components/ui/FilterDropdown";
-import { Modal } from "../../components/ui/Modal";
+import { Alert } from "../../components/ui/Alert";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { Modal, ModalFooter } from "../../components/ui/Modal";
 import { SelectionList, SelectionRow } from "../../components/ui/SelectionList";
 import { accountNumber, accountTypeLabels, canBecomeAccount, suggestedAccountType } from "../../domain/accounts";
 import type { Account, BankAccount, BankAccountChanges, BankAccountTarget, BankConnection } from "../../gen/bindings";
@@ -141,7 +144,7 @@ export function BankAccountPicker({
         >
             <form onSubmit={submit} className="space-y-4">
                 {choices.length > 0 && (
-                    <div className="space-y-2 text-sm leading-6 text-stone-500">
+                    <div className="space-y-2 text-sm leading-6 text-fg-muted">
                         <p>
                             Select which accounts to link. Linked accounts bring their transactions into Kauri. You can
                             link to an existing manual account so its history continues.
@@ -163,29 +166,21 @@ export function BankAccountPicker({
                         ))}
                     </SelectionList>
                 ) : (
-                    <p className="text-sm text-stone-500">This bank has no accounts Kauri can add.</p>
+                    <Alert tone="info">This bank has no accounts Kauri can add.</Alert>
                 )}
 
-                {error && (
-                    <p role="alert" className="text-xs text-rose-700">
-                        {error}
-                    </p>
-                )}
+                {error && <Alert>{error}</Alert>}
 
-                <div className="flex justify-end gap-2 pt-2">
-                    <button type="button" onClick={onSkip} className="button-secondary">
+                <ModalFooter>
+                    <Button onClick={onSkip}>
                         {!choices.length ? "Done" : afterConnect ? "Skip for now" : "Cancel"}
-                    </button>
+                    </Button>
                     {choices.length > 0 && (
-                        <button
-                            type="submit"
-                            disabled={saving || !changed}
-                            className="button-primary disabled:opacity-50"
-                        >
+                        <Button type="submit" variant="primary" disabled={saving || !changed}>
                             {saving ? "Saving…" : "Save"}
-                        </button>
+                        </Button>
                     )}
-                </div>
+                </ModalFooter>
             </form>
         </Modal>
     );
@@ -202,30 +197,34 @@ function ChoiceRow({ choice, accountType, targetOptions, onChange }: ChoiceRowPr
     const { bankAccount, linked, selected } = choice;
 
     return (
-        <SelectionRow selected={selected}>
-            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm">
+        <SelectionRow
+            selected={selected}
+            control={
                 <input
                     type="checkbox"
+                    aria-label={bankAccount.name}
                     checked={selected}
                     onChange={(event) => onChange({ selected: event.target.checked })}
-                    className="size-4 shrink-0 accent-emerald-800"
+                    className="form-check"
                 />
-                <span className="truncate text-stone-800">{bankAccount.name}</span>
-            </label>
+            }
+        >
+            <span className="min-w-0 flex-1 truncate font-medium text-fg">{bankAccount.name}</span>
 
-            <span className="w-16 shrink-0 font-mono text-sm text-stone-500">{accountNumber(bankAccount.mask)}</span>
+            <span className="w-16 shrink-0 text-xs text-fg">{accountNumber(bankAccount.mask)}</span>
 
-            <span className="w-24 shrink-0 text-xs text-stone-500">{accountType}</span>
+            <span className="w-24 shrink-0 text-xs text-fg">{accountType}</span>
 
-            <div className="flex h-11 w-48 shrink-0 items-center text-xs text-stone-500 [&>*]:w-full">
+            <div className="flex h-10 w-48 shrink-0 items-center text-xs text-fg-muted">
                 {linked ? (
                     selected ? (
-                        "Linked"
+                        <Badge tone="accent">Linked</Badge>
                     ) : (
-                        "Moves to \u201cManual\u201d"
+                        <span className="text-warning">Moves to “Manual”</span>
                     )
                 ) : !selected ? null : targetOptions ? (
                     <FilterDropdown
+                        className="w-full"
                         value={choice.existingAccountId}
                         options={targetOptions}
                         ariaLabel={`Link ${bankAccount.name} to`}

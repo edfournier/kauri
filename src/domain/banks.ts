@@ -25,3 +25,32 @@ export function syncNotice(result: BankSyncResult): Notice {
     const synced = result.failures.length < result.banks ? [`${summary}.`] : [];
     return { message: [...synced, ...failures].join(" "), variant: "error" };
 }
+
+const relativeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
+    ["day", 86_400_000],
+    ["hour", 3_600_000],
+    ["minute", 60_000],
+];
+
+export function lastSyncedLabel(lastSyncedAt: string | null | undefined, now = new Date()): string {
+    if (!lastSyncedAt) {
+        return "Not synced yet";
+    }
+
+    const elapsed = now.getTime() - new Date(lastSyncedAt).getTime();
+    if (!Number.isFinite(elapsed)) {
+        return "Not synced yet";
+    }
+    if (elapsed < 60_000) {
+        return "Synced just now";
+    }
+
+    const [unit, size] = relativeUnits.find(([, size]) => elapsed >= size) ?? relativeUnits[2];
+    if (unit === "day" && elapsed >= 7 * size) {
+        const date = new Date(lastSyncedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        return `Synced ${date}`;
+    }
+
+    const format = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+    return `Synced ${format.format(-Math.floor(elapsed / size), unit)}`;
+}

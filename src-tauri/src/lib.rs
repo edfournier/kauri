@@ -39,7 +39,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_monthly_plan,
             commands::set_category_plan,
             commands::list_transactions,
-            commands::list_transactions_for_year,
             commands::create_transaction,
             commands::classify_transaction,
             commands::list_transfer_candidates,

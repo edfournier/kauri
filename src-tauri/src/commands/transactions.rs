@@ -14,15 +14,6 @@ pub async fn list_transactions(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_transactions_for_year(
-    service: State<'_, TransactionService>,
-    year: i32,
-) -> AppResult<Vec<FinanceTransaction>> {
-    service.list_transactions_for_year(year).await
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn create_transaction(
     service: State<'_, TransactionService>,
     transaction: NewTransaction,

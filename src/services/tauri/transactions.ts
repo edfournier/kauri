@@ -17,10 +17,6 @@ export class TauriTransactionService implements TransactionService {
         );
     }
 
-    listTransactionsForYear(year: number) {
-        return call(commands.listTransactionsForYear(year));
-    }
-
     createTransaction(transaction: NewTransaction) {
         return call(commands.createTransaction(transaction));
     }

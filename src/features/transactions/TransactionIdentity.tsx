@@ -1,28 +1,29 @@
+import { FlowIcon } from "../../components/ui/FlowIcon";
+import type { Flow } from "../../components/ui/FlowIcon";
 import type { FinanceTransaction } from "../../gen/bindings";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight } from "lucide-react";
 
 type TransactionIdentityProps = {
     transaction: FinanceTransaction;
+    accountName: string;
 };
 
-function iconFor(transaction: FinanceTransaction) {
+function flowOf(transaction: FinanceTransaction): Flow {
     if (transaction.transfer) {
-        return { Icon: ArrowLeftRight, label: "Transfer", tone: "bg-stone-100 text-stone-600" };
+        return "transfer";
     }
-    return transaction.amountCents > 0
-        ? { Icon: ArrowUpRight, label: "Money in", tone: "bg-emerald-50 text-emerald-800" }
-        : { Icon: ArrowDownLeft, label: "Money out", tone: "bg-rose-50 text-rose-700" };
+    return transaction.amountCents > 0 ? "in" : "out";
 }
 
-export function TransactionIdentity({ transaction }: TransactionIdentityProps) {
-    const { Icon, label, tone } = iconFor(transaction);
-
+export function TransactionIdentity({ transaction, accountName }: TransactionIdentityProps) {
     return (
-        <div className="flex min-w-0 items-center gap-3">
-            <div className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${tone}`}>
-                <Icon aria-label={label} role="img" className="size-5" />
+        <div className="flex min-w-0 items-center gap-4">
+            <FlowIcon flow={flowOf(transaction)} />
+            <div className="min-w-0">
+                <div title={transaction.description} className="truncate text-sm font-medium text-fg">
+                    {transaction.description}
+                </div>
+                <div className="mt-0.5 truncate text-xs text-fg-muted">{accountName}</div>
             </div>
-            <div className="min-w-0 truncate text-sm">{transaction.description}</div>
         </div>
     );
 }

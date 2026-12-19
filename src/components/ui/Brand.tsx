@@ -5,16 +5,10 @@ type BrandProps = {
 export function Brand({ compact = false }: BrandProps) {
     return (
         <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-950 font-serif text-xl text-emerald-50">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent font-serif text-xl text-accent-soft">
                 k
             </div>
-            {!compact ? (
-                <div>
-                    <div className="text-sm font-semibold tracking-[0.18em] text-stone-800 uppercase">Kauri</div>
-                </div>
-            ) : (
-                <span className="text-sm font-semibold tracking-[0.18em] text-stone-800 uppercase">Kauri</span>
-            )}
+            {!compact && <span className="text-sm font-semibold tracking-[0.18em] text-fg uppercase">Kauri</span>}
         </div>
     );
 }

@@ -22,7 +22,7 @@ pub struct PlaidSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<PlaidEnvironment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_id_hint: Option<String>,
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Type)]
