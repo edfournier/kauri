@@ -2,6 +2,7 @@ use std::fmt;
 
 use serde::Serialize;
 use specta::Type;
+use sqlx::migrate::MigrateError;
 
 #[derive(Debug, Serialize, Type)]
 pub struct AppError {
@@ -37,8 +38,20 @@ impl From<sqlx::Error> for AppError {
     }
 }
 
-impl From<sqlx::migrate::MigrateError> for AppError {
-    fn from(error: sqlx::migrate::MigrateError) -> Self {
-        Self::internal(error)
+impl From<MigrateError> for AppError {
+    fn from(error: MigrateError) -> Self {
+        let message = match error {
+            MigrateError::VersionMismatch(version) => {
+                format!("Database migration {version} was changed after it ran on this database.")
+            }
+            MigrateError::VersionMissing(version) => {
+                format!("This database was updated by a newer version of Kauri (migration {version}).")
+            }
+            MigrateError::Dirty(version) => format!("Database migration {version} didn't finish."),
+            error => return Self::internal(error),
+        };
+
+        eprintln!("database error: {message}");
+        Self::new(message)
     }
 }
