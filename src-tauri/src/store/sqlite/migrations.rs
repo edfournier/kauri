@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sqlx::migrate::{Migrate, Migrator};
-use sqlx::SqliteConnection;
+use sqlx::{Connection, SqliteConnection};
 
 use crate::{AppError, AppResult};
 
@@ -21,23 +21,39 @@ pub(super) async fn run(
     sqlx::query("PRAGMA foreign_keys = OFF")
         .execute(&mut *connection)
         .await?;
-    migrator.run_direct(None, connection, false).await?;
-
-    if pending.any {
-        let broken: Option<(String,)> = sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check LIMIT 1")
-            .fetch_optional(&mut *connection)
-            .await?;
-        if let Some((table,)) = broken {
-            return Err(AppError::internal(format!(
-                "a database migration left rows in {table} pointing at rows that don't exist"
-            )));
-        }
-    }
-
+    let migrated = migrate(connection, migrator, pending.any).await;
     sqlx::query("PRAGMA foreign_keys = ON")
         .execute(&mut *connection)
         .await?;
-    Ok(())
+    migrated
+}
+
+async fn migrate(connection: &mut SqliteConnection, migrator: &Migrator, check: bool) -> AppResult<()> {
+    let mut transaction = connection.begin().await?;
+
+    let result = apply(&mut transaction, migrator, check).await;
+    match result {
+        Ok(()) => transaction.commit().await?,
+        Err(_) => transaction.rollback().await?,
+    }
+    result
+}
+
+async fn apply(connection: &mut SqliteConnection, migrator: &Migrator, check: bool) -> AppResult<()> {
+    migrator.run_direct(None, &mut *connection, false).await?;
+    if !check {
+        return Ok(());
+    }
+
+    let broken: Option<(String,)> = sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check LIMIT 1")
+        .fetch_optional(&mut *connection)
+        .await?;
+    match broken {
+        Some((table,)) => Err(AppError::internal(format!(
+            "a database migration left rows in {table} pointing at rows that don't exist"
+        ))),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn backup_path(database: &Path) -> PathBuf {
@@ -101,21 +117,35 @@ mod tests {
 
     use sqlx::migrate::{Migration, MigrationType};
     use sqlx::sqlite::SqliteConnectOptions;
-    use sqlx::{Connection, SqlSafeStr};
+    use sqlx::SqlSafeStr;
 
     use super::*;
     use crate::store::sqlite::SqliteStore;
 
     fn with_extra(sql: &'static str) -> Migrator {
+        with_extras(&[sql])
+    }
+
+    fn with_extras(sqls: &[&'static str]) -> Migrator {
         let mut migrations = MIGRATOR.migrations.to_vec();
-        migrations.push(Migration::new(
-            9999,
-            Cow::Borrowed("test"),
-            MigrationType::Simple,
-            sql.into_sql_str(),
-            false,
-        ));
+        for (index, sql) in sqls.iter().enumerate() {
+            migrations.push(Migration::new(
+                9000 + index as i64,
+                Cow::Borrowed("test"),
+                MigrationType::Simple,
+                sql.into_sql_str(),
+                false,
+            ));
+        }
         Migrator::with_migrations(migrations)
+    }
+
+    async fn applied(connection: &mut SqliteConnection) -> usize {
+        connection
+            .list_applied_migrations(&MIGRATOR.table_name)
+            .await
+            .unwrap()
+            .len()
     }
 
     async fn seed(connection: &mut SqliteConnection) {
@@ -180,13 +210,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fails_when_a_migration_breaks_a_reference() {
+    async fn rolls_back_a_migration_that_breaks_a_reference() {
         let store = SqliteStore::open_in_memory().await.unwrap();
         let mut connection = store.pool.acquire().await.unwrap();
         seed(&mut connection).await;
 
         let migrator = with_extra("UPDATE transactions SET account_id = 'missing';");
         assert!(run(&mut connection, &migrator, None).await.is_err());
+        assert!(run(&mut connection, &migrator, None).await.is_err());
+
+        let account: String = sqlx::query_scalar("SELECT account_id FROM transactions")
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+        assert_eq!(account, "a");
+        assert_eq!(applied(&mut connection).await, MIGRATOR.iter().count());
+    }
+
+    #[tokio::test]
+    async fn rolls_back_every_migration_when_a_later_one_fails() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        let mut connection = store.pool.acquire().await.unwrap();
+
+        let migrator = with_extras(&["CREATE TABLE notes (id TEXT);", "NOT VALID SQL;"]);
+        assert!(run(&mut connection, &migrator, None).await.is_err());
+
+        let notes = count(
+            &mut connection,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'notes'",
+        )
+        .await;
+        assert_eq!(notes, 0);
+        assert_eq!(applied(&mut connection).await, MIGRATOR.iter().count());
+        let enabled = count(&mut connection, "PRAGMA foreign_keys").await;
+        assert_eq!(enabled, 1);
     }
 
     #[tokio::test]

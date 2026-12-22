@@ -208,9 +208,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Migrations live in `src-tauri/migrations/`, are embedded with `sqlx::migrate!` and run when the store opens at startup (`store/sqlite/migrations.rs`).
 - Every schema change is a new numbered migration file (`002_add_notes.sql`, ...).
 - Never edit a migration that has been merged: sqlx stores each applied migration's checksum and refuses to start on a database where one has changed.
-- Migrations run with foreign keys off, and startup fails if `PRAGMA foreign_key_check` then finds a broken reference.
+- Pending migrations run together in one transaction with foreign keys off. `PRAGMA foreign_key_check` must find no broken reference before it commits, and any failure rolls them all back, so a failed launch leaves the database as it was.
     - That lets a migration change a column the way SQLite requires, by rebuilding the table: create the new table, copy the rows, drop the old one, rename the new one.
     - With foreign keys on, dropping the old table would run its `ON DELETE` actions and delete or clear the rows that point at it.
+- Since they share that transaction, a migration can't run statements SQLite refuses inside one, such as `VACUUM`.
 - Before running migrations on a database that already has a schema, the store copies it to `kauri.db.backup` next to it with `VACUUM INTO`, replacing the previous backup.
 - `mise run wipe-db` resets local data by deleting `kauri.db` and its `-wal`/`-shm` files from the app data dir, so the next start recreates it. Check the app isn't running first. It leaves `kauri.db.backup` in place.
 
