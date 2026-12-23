@@ -170,6 +170,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `models/`: the serde + `specta::Type` types.
 - `store/`: plain storage, with no rules.
     - `store/mod.rs` defines one storage trait per domain: `AccountStore`, `CategoryStore`, `PlanStore`, `TransactionStore`, `SettingsStore` and `BankConnectionStore`.
+    - `BankConnectionStore::begin_bank_sync` opens a `BankSyncTransaction`, which holds the reads and the write a bank sync makes in one database transaction. It's committed with `commit`, and dropping it rolls back. The SQLite store opens it with `BEGIN IMMEDIATE` (`store/sqlite/bank_sync.rs`).
     - `store/sqlite/` is the sqlx impl. `SqliteStore` in `mod.rs` owns the pool, and `migrations.rs` runs the migrations.
     - `accounts.rs`, `bank_connections.rs`, `categories.rs`, `plans.rs`, `settings.rs` and `transactions.rs` each hold that domain's trait impl, SQL, row mappers and tests.
 - `service/`: all business rules, validation and ID generation.
@@ -251,7 +252,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `BankLinkStart` and `BankLinkResult` have one variant per provider. The UI still assumes Plaid, so the Plaid commands wrap them at the edge.
 - `service/banks.rs` is the provider-neutral `BankService` (listing, connecting, choosing accounts, syncing, disconnecting). It takes a list of providers, picks one by `BankProviderKind` and calls it through `BankProviderAdapter`, so only the provider's own folder knows about it.
 - `service/sync.rs` holds the provider-neutral import rules.
-- `BankService` holds one lock across choosing accounts, syncing and disconnecting, so they never interleave.
+- `BankService` holds no lock of its own. Syncs are kept safe by the database (see Syncing Banks), and Manage's link writes only apply if each link is still what the service read.
 
 ### Plaid
 
@@ -388,8 +389,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - A sync that starts with no cursor also treats a linked account's rows that the bank no longer reports, dated on or after the oldest date it reported for that account, as removed.
     - After the removals, a new bank transaction is matched again, by the same amount and date rule, to a row this sync removed or unlinked in the same account. That row is kept with its category instead of adding a new one.
 - **Writing**
-    - Before planning, the service loads the connection's imported rows and each linked account's match candidates once, so planning runs in memory with no query per transaction.
-    - Added, modified and removed changes are applied in one database transaction with the new cursor. Rows taking a new `external_id` release their old one first.
+    - The provider's changes are fetched outside any database transaction, from the cursor read before the fetch.
+    - Then one `BankSyncTransaction` re-reads the connection and its cursor, loads the connection's imported rows and each linked account's match candidates once, plans in memory with no query per transaction, and applies the plan. Nothing else can write until it commits, so nothing can change between what the plan read and what it writes. A plain write, or a transaction whose first statement writes, waits for it. A transaction that reads before it writes (like linking a transfer) fails with "database is locked" instead, and can be retried.
+    - A bank disconnected in the meantime is left out of the result. A cursor that changed since the fetch (another sync, or a Manage change that restarts the sync) means the fetched changes are stale: the transaction rolls back and the sync fetches again, once. If the cursor changes again, the bank is reported as a failure and nothing is written.
+    - Added, modified and removed changes are applied with the new cursor. Rows taking a new `external_id` release their old one first.
     - The cursor is written only if it is still the cursor the service read, along with the connection status the service chose.
     - Plaid restarts paging from the saved cursor when the data changes mid sync.
     - A bank that needs sign in is marked `reconnect_required`.

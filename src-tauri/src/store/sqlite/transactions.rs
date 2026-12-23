@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use sqlx::SqliteConnection;
 
 use super::{parsed, SqliteStore};
 use crate::store::{ImportedTransaction, MatchCandidate, TransactionStore};
@@ -217,6 +218,38 @@ fn imported_transaction(row: ImportedRow) -> AppResult<ImportedTransaction> {
     })
 }
 
+pub(super) async fn imported_transactions(
+    db: &mut SqliteConnection,
+    connection_id: &str,
+) -> AppResult<Vec<ImportedTransaction>> {
+    let rows = sqlx::query_as::<_, ImportedRow>(LIST_IMPORTED_SQL)
+        .bind(connection_id)
+        .fetch_all(&mut *db)
+        .await?;
+    rows.into_iter().map(imported_transaction).collect()
+}
+
+pub(super) async fn match_candidates(
+    db: &mut SqliteConnection,
+    account_id: &str,
+    bank_account_id: &str,
+    from: &str,
+) -> AppResult<Vec<MatchCandidate>> {
+    let rows = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT id, date, amount_cents FROM transactions
+         WHERE account_id = ?1 AND bank_account_id IS NOT ?2 AND date >= ?3",
+    )
+    .bind(account_id)
+    .bind(bank_account_id)
+    .bind(from)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, date, amount_cents)| MatchCandidate { id, date, amount_cents })
+        .collect())
+}
+
 #[async_trait]
 impl TransactionStore for SqliteStore {
     async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>> {
@@ -241,14 +274,6 @@ impl TransactionStore for SqliteStore {
         row.map(transaction).transpose()
     }
 
-    async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>> {
-        let rows = sqlx::query_as::<_, ImportedRow>(LIST_IMPORTED_SQL)
-            .bind(connection_id)
-            .fetch_all(&self.pool)
-            .await?;
-        rows.into_iter().map(imported_transaction).collect()
-    }
-
     async fn newest_transaction_date(&self, account_id: &str, on_or_before: &str) -> AppResult<Option<String>> {
         let date = sqlx::query_scalar::<_, Option<String>>(
             "SELECT max(date) FROM transactions WHERE account_id = ?1 AND date <= ?2",
@@ -258,27 +283,6 @@ impl TransactionStore for SqliteStore {
         .fetch_one(&self.pool)
         .await?;
         Ok(date)
-    }
-
-    async fn list_match_candidates(
-        &self,
-        account_id: &str,
-        bank_account_id: &str,
-        from: &str,
-    ) -> AppResult<Vec<MatchCandidate>> {
-        let rows = sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT id, date, amount_cents FROM transactions
-             WHERE account_id = ?1 AND bank_account_id IS NOT ?2 AND date >= ?3",
-        )
-        .bind(account_id)
-        .bind(bank_account_id)
-        .bind(from)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, date, amount_cents)| MatchCandidate { id, date, amount_cents })
-            .collect())
     }
 
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()> {

@@ -1,5 +1,6 @@
 mod accounts;
 mod bank_connections;
+mod bank_sync;
 mod categories;
 mod migrations;
 mod plans;
