@@ -2,6 +2,7 @@ mod accounts;
 mod banks;
 mod budget;
 mod plaid;
+mod settings;
 mod transactions;
 
 pub use accounts::{Account, AccountDetails, AccountLink, AccountType};
@@ -11,7 +12,8 @@ pub use banks::{
     BankSyncFailure, BankSyncResult, ExistingAccountForBank, NewAccountFromBank,
 };
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};
-pub use plaid::{PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken, PlaidSettings};
+pub use plaid::{PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken};
+pub use settings::{Setting, SettingChange, SettingId, SettingState};
 pub use transactions::{
     CategoryChoice, FinanceTransaction, NewTransaction, TransactionClassification, TransactionDirection,
     TransactionQuery, TransactionSource, TransactionStatus, TransferCounterpart,

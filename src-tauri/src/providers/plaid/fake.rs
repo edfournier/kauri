@@ -5,11 +5,16 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::api::{PlaidBalances, TransactionsUpdateStatus};
+use super::credentials::secret_setting;
+use super::PlaidSettingRules;
 use super::{
     LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidResult,
     PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
 };
+use crate::models::{PlaidEnvironment, SettingChange, SettingId};
 use crate::secrets::{KeyringSecretStore, Secret};
+use crate::service::SettingsService;
+use crate::settings::SettingStorage;
 
 #[derive(Default)]
 pub struct FakePlaidApi {
@@ -103,6 +108,40 @@ pub fn keyring() -> Arc<KeyringSecretStore> {
         keyring_core::mock::Store::new().unwrap(),
         "com.kauri.test",
     ))
+}
+
+pub fn plaid_settings(storage: Arc<SettingStorage>, api: Arc<FakePlaidApi>) -> SettingsService {
+    SettingsService::new(storage, vec![Arc::new(PlaidSettingRules::new(api))]).unwrap()
+}
+
+pub fn change(id: SettingId, value: &str) -> SettingChange {
+    SettingChange {
+        id,
+        value: Some(value.into()),
+    }
+}
+
+pub fn clear(id: SettingId) -> SettingChange {
+    SettingChange { id, value: None }
+}
+
+pub fn no_plaid_keys() -> Vec<SettingChange> {
+    [
+        SettingId::PlaidEnvironment,
+        SettingId::PlaidClientId,
+        SettingId::PlaidSandboxSecret,
+        SettingId::PlaidProductionSecret,
+    ]
+    .map(clear)
+    .to_vec()
+}
+
+pub fn plaid_keys(environment: PlaidEnvironment, secret: &str) -> Vec<SettingChange> {
+    vec![
+        change(SettingId::PlaidEnvironment, environment.as_str()),
+        change(SettingId::PlaidClientId, "client"),
+        change(secret_setting(environment), secret),
+    ]
 }
 
 fn plaid_account(account_id: &str, account_type: &str) -> PlaidAccount {

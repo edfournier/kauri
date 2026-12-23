@@ -114,6 +114,7 @@ fn keyring_error(error: KeyringError) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::SettingId;
 
     fn mock_store() -> KeyringSecretStore {
         KeyringSecretStore::with_store(keyring_core::mock::Store::new().unwrap(), "com.kauri.test")
@@ -123,7 +124,11 @@ mod tests {
     async fn missing_secret_reads_as_none() {
         let store = mock_store();
 
-        assert!(store.get(&SecretKey::PlaidSecret).await.unwrap().is_none());
+        assert!(store
+            .get(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -143,10 +148,17 @@ mod tests {
         let store = mock_store();
 
         store
-            .set(&SecretKey::PlaidSecret, &Secret::new("sandbox-secret"))
+            .set(
+                &SecretKey::Setting(SettingId::PlaidSandboxSecret),
+                &Secret::new("sandbox-secret"),
+            )
             .await
             .unwrap();
-        let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
+        let secret = store
+            .get(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(secret.expose(), "sandbox-secret");
     }
@@ -155,9 +167,19 @@ mod tests {
     async fn set_overwrites_existing_secret() {
         let store = mock_store();
 
-        store.set(&SecretKey::PlaidSecret, &Secret::new("old")).await.unwrap();
-        store.set(&SecretKey::PlaidSecret, &Secret::new("new")).await.unwrap();
-        let secret = store.get(&SecretKey::PlaidSecret).await.unwrap().unwrap();
+        store
+            .set(&SecretKey::Setting(SettingId::PlaidSandboxSecret), &Secret::new("old"))
+            .await
+            .unwrap();
+        store
+            .set(&SecretKey::Setting(SettingId::PlaidSandboxSecret), &Secret::new("new"))
+            .await
+            .unwrap();
+        let secret = store
+            .get(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(secret.expose(), "new");
     }
@@ -166,11 +188,27 @@ mod tests {
     async fn delete_reports_whether_secret_existed() {
         let store = mock_store();
 
-        assert!(!store.delete(&SecretKey::PlaidSecret).await.unwrap());
+        assert!(!store
+            .delete(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
+            .await
+            .unwrap());
 
-        store.set(&SecretKey::PlaidSecret, &Secret::new("value")).await.unwrap();
+        store
+            .set(
+                &SecretKey::Setting(SettingId::PlaidSandboxSecret),
+                &Secret::new("value"),
+            )
+            .await
+            .unwrap();
 
-        assert!(store.delete(&SecretKey::PlaidSecret).await.unwrap());
-        assert!(store.get(&SecretKey::PlaidSecret).await.unwrap().is_none());
+        assert!(store
+            .delete(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
+            .await
+            .unwrap());
+        assert!(store
+            .get(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
+            .await
+            .unwrap()
+            .is_none());
     }
 }

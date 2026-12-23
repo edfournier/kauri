@@ -7,13 +7,14 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadError } from "../../components/ui/LoadError";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
+import { plaidConfigured } from "../../domain/settings";
 import { counted } from "../../domain/text";
 import type { Account, AccountDetails, BankAccountChanges, BankConnection } from "../../gen/bindings";
 import { useAccountMutations, useAccounts } from "../../hooks/use-accounts";
 import { failedLoad } from "../../hooks/failed-load";
 import { useBankConnections, useBankMutations } from "../../hooks/use-banks";
 import { notify } from "../../hooks/use-notices";
-import { usePlaidSettings } from "../../hooks/use-plaid";
+import { useSettings } from "../../hooks/use-settings";
 import { AccountDialog } from "./AccountDialog";
 import { AccountList } from "./AccountList";
 import { AddAccountMethodDialog } from "./AddAccountMethodDialog";
@@ -32,7 +33,7 @@ function bankName(connection: BankConnection) {
 export function AccountsPage() {
     const accounts = useAccounts();
     const connections = useBankConnections();
-    const plaidSettings = usePlaidSettings();
+    const settings = useSettings();
     const mutations = useAccountMutations();
     const { updateAccounts, sync } = useBankMutations();
 
@@ -43,7 +44,7 @@ export function AccountsPage() {
 
     const connectBank = useConnectBank((connection) => setPicking({ connection, afterConnect: true }));
 
-    const canConnect = plaidSettings.data?.configured ?? false;
+    const canConnect = plaidConfigured(settings.data ?? []);
     const saveMutation = editing?.mode === "edit" ? mutations.update : mutations.create;
 
     function startAdding() {

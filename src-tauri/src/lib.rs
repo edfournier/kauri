@@ -4,17 +4,18 @@ mod models;
 mod providers;
 mod secrets;
 mod service;
+mod settings;
 mod store;
 
 pub use error::{AppError, AppResult};
 pub use models::*;
-pub use providers::plaid::{HttpPlaidClient, PlaidApi, PlaidCredentialSource, PlaidProvider, PlaidSettingsService};
+pub use providers::plaid::{HttpPlaidClient, PlaidApi, PlaidCredentialSource, PlaidProvider, PlaidSettingRules};
 pub use providers::BankProviderAdapter;
 pub use secrets::{KeyringSecretStore, Secret, SecretKey, SecretStore};
-pub use service::{AccountService, BankService, BudgetService, TransactionService};
+pub use service::{AccountService, BankService, BudgetService, SettingsService, TransactionService};
+pub use settings::{SettingRules, SettingStorage};
 pub use store::{
-    AccountStore, BankConnectionStore, CategoryStore, PlanStore, SettingKey, SettingsStore, SqliteStore,
-    TransactionStore,
+    AccountStore, BankConnectionStore, CategoryStore, PlanStore, SettingsStore, SqliteStore, TransactionStore,
 };
 
 use std::sync::Arc;
@@ -46,9 +47,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::list_transfer_candidates,
             commands::link_transfer,
             commands::unlink_transfer,
-            commands::get_plaid_settings,
-            commands::save_plaid_credentials,
-            commands::clear_plaid_credentials,
+            commands::get_settings,
+            commands::update_settings,
             commands::list_bank_connections,
             commands::create_plaid_link_token,
             commands::connect_plaid_bank,
@@ -87,12 +87,14 @@ pub fn run() {
             let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(app.config().identifier.clone()));
             let plaid_api: Arc<dyn PlaidApi> = Arc::new(HttpPlaidClient::new()?);
 
-            let plaid_source = Arc::new(PlaidCredentialSource::new(secrets.clone(), store.clone()));
+            let setting_storage = Arc::new(SettingStorage::new(store.clone(), secrets.clone()));
+            let plaid_source = Arc::new(PlaidCredentialSource::new(setting_storage.clone()));
 
             let plaid: Arc<dyn BankProviderAdapter> =
-                Arc::new(PlaidProvider::new(plaid_source.clone(), plaid_api.clone(), secrets));
+                Arc::new(PlaidProvider::new(plaid_source, plaid_api.clone(), secrets));
+            let setting_rules: Vec<Arc<dyn SettingRules>> = vec![Arc::new(PlaidSettingRules::new(plaid_api))];
 
-            app.manage(PlaidSettingsService::new(plaid_source, plaid_api));
+            app.manage(SettingsService::new(setting_storage, setting_rules)?);
             app.manage(BankService::new(
                 vec![plaid],
                 store.clone(),

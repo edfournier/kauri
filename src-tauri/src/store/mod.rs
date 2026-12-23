@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use crate::error::AppResult;
 use crate::models::{
     Account, BankConnection, BankConnectionStatus, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan,
-    TransactionQuery, TransactionSource, TransactionStatus,
+    SettingId, TransactionQuery, TransactionSource, TransactionStatus,
 };
 
 #[async_trait]
@@ -133,22 +133,13 @@ pub trait TransactionStore: Send + Sync {
     async fn unlink_transfer(&self, id: &str) -> AppResult<bool>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SettingKey {
-    PlaidEnvironment,
-}
-
-impl SettingKey {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::PlaidEnvironment => "plaid.environment",
-        }
-    }
+pub struct SettingWrite<'a> {
+    pub id: SettingId,
+    pub value: Option<&'a str>,
 }
 
 #[async_trait]
 pub trait SettingsStore: Send + Sync {
-    async fn get_setting(&self, key: SettingKey) -> AppResult<Option<String>>;
-    async fn set_setting(&self, key: SettingKey, value: &str) -> AppResult<()>;
-    async fn delete_setting(&self, key: SettingKey) -> AppResult<bool>;
+    async fn get_setting(&self, id: SettingId) -> AppResult<Option<String>>;
+    async fn write_settings(&self, writes: &[SettingWrite<'_>]) -> AppResult<()>;
 }

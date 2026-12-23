@@ -11,7 +11,7 @@ import type {
 } from "../../gen/bindings";
 import { canBecomeAccount } from "../../domain/accounts";
 import { accounts, sortByName } from "./accounts";
-import type { StubPlaidSettingsService } from "./plaid";
+import type { StubSettingsService } from "./settings";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -54,7 +54,7 @@ const demoBank: BankConnection = {
 export class StubBankService implements BankService {
     private connections: BankConnection[] = [demoBank];
 
-    constructor(private readonly plaidSettings: StubPlaidSettingsService) {}
+    constructor(private readonly settings: StubSettingsService) {}
 
     async listConnections(): Promise<BankConnection[]> {
         await pause();
@@ -223,7 +223,7 @@ export class StubBankService implements BankService {
     }
 
     private requireEnvironment() {
-        const environment = this.plaidSettings.environment();
+        const environment = this.settings.environment();
         if (!environment) {
             throw new Error("Add your Plaid credentials in Settings first.");
         }
