@@ -17,24 +17,6 @@ text_enum!(PlaidEnvironment {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct PlaidSettings {
-    pub configured: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub environment: Option<PlaidEnvironment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_id: Option<String>,
-}
-
-#[derive(Clone, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaidCredentialsInput {
-    pub client_id: String,
-    pub secret: String,
-    pub environment: PlaidEnvironment,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct PlaidLinkToken {
     pub link_token: String,
     pub expiration: String,

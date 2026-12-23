@@ -23,9 +23,8 @@ export const commands = {
 	listTransferCandidates: (transactionId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction[]>("list_transfer_candidates", { transactionId }, options),
 	linkTransfer: (transactionId: string, counterpartId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("link_transfer", { transactionId, counterpartId }, options),
 	unlinkTransfer: (transactionId: string, options?: InvokeOptions) => __TAURI_INVOKE<FinanceTransaction>("unlink_transfer", { transactionId }, options),
-	getPlaidSettings: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("get_plaid_settings", undefined, options),
-	savePlaidCredentials: (credentials: PlaidCredentialsInput, options?: InvokeOptions) => __TAURI_INVOKE<PlaidSettings>("save_plaid_credentials", { credentials }, options),
-	clearPlaidCredentials: (options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_plaid_credentials", undefined, options),
+	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Setting[]>("get_settings", undefined, options),
+	updateSettings: (changes: SettingChange[], options?: InvokeOptions) => __TAURI_INVOKE<Setting[]>("update_settings", { changes }, options),
 	listBankConnections: (options?: InvokeOptions) => __TAURI_INVOKE<BankConnection[]>("list_bank_connections", undefined, options),
 	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
 	connectPlaidBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_plaid_bank", { link }, options),
@@ -185,12 +184,6 @@ export type NewTransaction = {
 	accountId: string,
 };
 
-export type PlaidCredentialsInput = {
-	clientId: string,
-	secret: string,
-	environment: PlaidEnvironment,
-};
-
 export type PlaidEnvironment = "sandbox" | "production";
 
 export type PlaidLinkSuccess = {
@@ -204,11 +197,20 @@ export type PlaidLinkToken = {
 	expiration: string,
 };
 
-export type PlaidSettings = {
-	configured: boolean,
-	environment?: PlaidEnvironment | null,
-	clientId?: string | null,
+export type Setting = {
+	id: SettingId,
+	secret: boolean,
+	state: SettingState,
 };
+
+export type SettingChange = {
+	id: SettingId,
+	value?: string | null,
+};
+
+export type SettingId = "plaidEnvironment" | "plaidClientId" | "plaidSandboxSecret" | "plaidProductionSecret";
+
+export type SettingState = { kind: "unset" } | { kind: "set"; value?: string | null } | { kind: "unreadable" };
 
 export type TransactionClassification = { kind: "uncategorized" } | {
 	kind: "category",

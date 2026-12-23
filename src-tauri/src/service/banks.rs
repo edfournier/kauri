@@ -320,19 +320,23 @@ mod tests {
     use crate::models::BankProvider;
     use crate::models::{
         AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
-        NewAccountFromBank, PlaidCredentialsInput, PlaidEnvironment, PlaidLinkSuccess, TransactionSource,
-        TransactionStatus,
+        NewAccountFromBank, PlaidEnvironment, PlaidLinkSuccess, SettingId, TransactionSource, TransactionStatus,
     };
-    use crate::providers::plaid::fake::{api_error, keyring, plaid_transaction, sync_page, FakePlaidApi};
-    use crate::providers::plaid::{PlaidCredentialSource, PlaidError, PlaidProvider, PlaidSettingsService};
+    use crate::providers::plaid::fake::{
+        api_error, clear, keyring, no_plaid_keys, plaid_keys, plaid_settings, plaid_transaction, sync_page,
+        FakePlaidApi,
+    };
+    use crate::providers::plaid::{PlaidCredentialSource, PlaidError, PlaidProvider};
     use crate::secrets::SecretKey;
     use crate::secrets::{KeyringSecretStore, SecretStore};
     use crate::service::dates::days_after;
+    use crate::service::SettingsService;
+    use crate::settings::SettingStorage;
     use crate::store::{AccountStore, SqliteStore, TransactionStore};
 
     struct Banks {
         service: BankService,
-        keys: PlaidSettingsService,
+        keys: SettingsService,
         api: Arc<FakePlaidApi>,
         secrets: Arc<KeyringSecretStore>,
         store: Arc<SqliteStore>,
@@ -342,7 +346,8 @@ mod tests {
         let api = Arc::new(FakePlaidApi::default());
         let secrets = keyring();
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        let source = Arc::new(PlaidCredentialSource::new(secrets.clone(), store.clone()));
+        let storage = Arc::new(SettingStorage::new(store.clone(), secrets.clone()));
+        let source = Arc::new(PlaidCredentialSource::new(storage.clone()));
 
         Banks {
             service: BankService::new(
@@ -355,7 +360,7 @@ mod tests {
                 store.clone(),
                 store.clone(),
             ),
-            keys: PlaidSettingsService::new(source, api.clone()),
+            keys: plaid_settings(storage, api.clone()),
             api,
             secrets,
             store,
@@ -366,11 +371,7 @@ mod tests {
         let banks = banks().await;
         banks
             .keys
-            .save_credentials(&PlaidCredentialsInput {
-                client_id: "client".into(),
-                secret: "secret".into(),
-                environment: PlaidEnvironment::Sandbox,
-            })
+            .update_settings(&plaid_keys(PlaidEnvironment::Sandbox, "secret"))
             .await
             .unwrap();
         banks
@@ -898,7 +899,7 @@ mod tests {
             store,
         } = configured().await;
         let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
-        keys.clear_credentials().await.unwrap();
+        keys.update_settings(&no_plaid_keys()).await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
@@ -909,7 +910,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bank_from_another_environment_is_removed_locally_only() {
+    async fn bank_from_another_environment_is_removed_with_that_environments_secret() {
+        let Banks { service, keys, api, .. } = configured().await;
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        keys.update_settings(&plaid_keys(PlaidEnvironment::Production, "production-secret"))
+            .await
+            .unwrap();
+
+        let result = service.disconnect_bank(&connection.id).await.unwrap();
+
+        assert!(result.removed_from_provider);
+        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
+    }
+
+    #[tokio::test]
+    async fn bank_from_an_environment_without_its_secret_is_removed_locally_only() {
         let Banks {
             service,
             keys,
@@ -918,13 +933,12 @@ mod tests {
             ..
         } = configured().await;
         let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
-        keys.save_credentials(&PlaidCredentialsInput {
-            client_id: "client".into(),
-            secret: "production-secret".into(),
-            environment: PlaidEnvironment::Production,
-        })
-        .await
-        .unwrap();
+        keys.update_settings(&plaid_keys(PlaidEnvironment::Production, "production-secret"))
+            .await
+            .unwrap();
+        keys.update_settings(&[clear(SettingId::PlaidSandboxSecret)])
+            .await
+            .unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
@@ -1224,7 +1238,7 @@ mod tests {
     #[tokio::test]
     async fn syncing_needs_keys_for_the_bank_environment() {
         let (Banks { service, keys, api, .. }, _, _) = synced_checking().await;
-        keys.clear_credentials().await.unwrap();
+        keys.update_settings(&no_plaid_keys()).await.unwrap();
 
         let result = service.sync_banks().await.unwrap();
 

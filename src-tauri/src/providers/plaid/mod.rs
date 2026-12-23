@@ -14,7 +14,7 @@ pub use api::{
 };
 pub use credentials::PlaidCredentialSource;
 pub use http::HttpPlaidClient;
-pub use settings::PlaidSettingsService;
+pub use settings::PlaidSettingRules;
 
 use crate::error::AppError;
 

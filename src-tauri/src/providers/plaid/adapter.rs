@@ -223,16 +223,17 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::models::{PlaidCredentialsInput, PlaidLinkSuccess};
+    use crate::models::PlaidLinkSuccess;
     use crate::providers::plaid::api::PlaidBalances;
-    use crate::providers::plaid::fake::{keyring, FakePlaidApi};
-    use crate::providers::plaid::PlaidSettingsService;
+    use crate::providers::plaid::fake::{keyring, plaid_keys, plaid_settings, FakePlaidApi};
     use crate::secrets::KeyringSecretStore;
+    use crate::service::SettingsService;
+    use crate::settings::SettingStorage;
     use crate::store::SqliteStore;
 
     struct Plaid {
         provider: PlaidProvider,
-        keys: PlaidSettingsService,
+        keys: SettingsService,
         api: Arc<FakePlaidApi>,
         tokens: Arc<KeyringSecretStore>,
     }
@@ -241,11 +242,12 @@ mod tests {
         let api = Arc::new(FakePlaidApi::default());
         let tokens = keyring();
         let store = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        let source = Arc::new(PlaidCredentialSource::new(tokens.clone(), store));
+        let storage = Arc::new(SettingStorage::new(store, tokens.clone()));
+        let source = Arc::new(PlaidCredentialSource::new(storage.clone()));
 
         Plaid {
-            provider: PlaidProvider::new(source.clone(), api.clone(), tokens.clone()),
-            keys: PlaidSettingsService::new(source, api.clone()),
+            provider: PlaidProvider::new(source, api.clone(), tokens.clone()),
+            keys: plaid_settings(storage, api.clone()),
             api,
             tokens,
         }
@@ -255,11 +257,7 @@ mod tests {
         let plaid = plaid().await;
         plaid
             .keys
-            .save_credentials(&PlaidCredentialsInput {
-                client_id: "client".into(),
-                secret: "secret".into(),
-                environment: PlaidEnvironment::Sandbox,
-            })
+            .update_settings(&plaid_keys(PlaidEnvironment::Sandbox, "secret"))
             .await
             .unwrap();
         plaid

@@ -8,11 +8,11 @@ use std::fmt;
 use async_trait::async_trait;
 
 use crate::error::AppResult;
+use crate::models::SettingId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SecretKey {
-    PlaidClientId,
-    PlaidSecret,
+    Setting(SettingId),
     PlaidAccessToken { connection_id: String },
 }
 
@@ -25,8 +25,7 @@ impl SecretKey {
 
     pub fn name(&self) -> Cow<'static, str> {
         match self {
-            Self::PlaidClientId => Cow::Borrowed("plaid-client-id"),
-            Self::PlaidSecret => Cow::Borrowed("plaid-secret"),
+            Self::Setting(id) => Cow::Owned(format!("setting:{}", id.name())),
             Self::PlaidAccessToken { connection_id } => Cow::Owned(format!("plaid-access-token:{connection_id}")),
         }
     }
@@ -75,5 +74,12 @@ mod tests {
 
         assert_eq!(first.name(), "plaid-access-token:connection-1");
         assert_ne!(first.name(), second.name());
+    }
+
+    #[test]
+    fn settings_are_named_after_their_id() {
+        let key = SecretKey::Setting(SettingId::PlaidSandboxSecret);
+
+        assert_eq!(key.name(), "setting:plaid.sandbox_secret");
     }
 }

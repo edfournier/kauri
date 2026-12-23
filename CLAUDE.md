@@ -122,6 +122,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
         - `store/`: storage traits and the SQLite implementation
         - `providers/`: the bank provider trait, and one folder per provider (`plaid/`) with its API client and its implementation
         - `secrets/`: the secret store (OS keyring)
+        - `settings/`: `SettingStorage` and the `SettingRules` trait that owning modules implement
         - `bin/`: the bindings exporter
 - Rust tests are unit tests colocated at the bottom of the file they cover (`#[cfg(test)] mod tests`, `#[tokio::test]`).
 - There are no frontend tests.
@@ -138,7 +139,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Frontend Services
 
 - The UI never touches data sources directly.
-- `src/contexts/ServiceContext.ts` defines the `AccountService`, `TransactionService`, `BudgetService`, `PlaidSettingsService` and `BankService` interfaces, and `ServiceProvider` injects an implementation. Pages get them through `useServices()`.
+- `src/contexts/ServiceContext.ts` defines the `AccountService`, `TransactionService`, `BudgetService`, `SettingsService` and `BankService` interfaces, and `ServiceProvider` injects an implementation. Pages get them through `useServices()`.
 - `main.tsx` picks `src/services/tauri/*` (calls Rust commands) when running inside Tauri, and the in-memory `src/services/stub/*` (demo data, resets on reload) in a plain browser.
 - New data operations must be added to the interface and both implementations.
 - The browser stub can't create link tokens, so connecting a bank needs the desktop app.
@@ -173,7 +174,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - `accounts.rs`, `bank_connections.rs`, `categories.rs`, `plans.rs`, `settings.rs` and `transactions.rs` each hold that domain's trait impl, SQL, row mappers and tests.
 - `service/`: all business rules, validation and ID generation.
     - Small services that take `Arc<dyn …Store>` for only the domains they need (traits use `async-trait` so they are object-safe).
-    - `AccountService` (accounts), `BudgetService` (categories, plans), `TransactionService`, `PlaidSettingsService` (Plaid credentials and settings, in `providers/plaid/`) and `BankService` (link tokens, bank connections and syncing), mirroring the TS service interfaces.
+    - `AccountService` (accounts), `BudgetService` (categories, plans), `TransactionService`, `SettingsService` (reading and changing settings) and `BankService` (link tokens, bank connections and syncing), mirroring the TS service interfaces.
     - Keep rules in `service/`, never in a store implementation.
 - `commands/`: thin `#[tauri::command] #[specta::specta]` wrappers over those services, registered in `lib.rs`.
     - The JS safe-integer cap on money is enforced here, at the Tauri edge, not in services.
@@ -201,7 +202,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - its account, and the row is deleted with its account
     - for imported or matched transactions, the `bank_account_id` that fed it (cleared when the bank account is removed) and the provider's `external_id`, unique per bank account
     - `matched`, set while a transaction the user already had is linked to a bank transaction
-- `settings`: non-secret user preferences as key/value text, keyed by `SettingKey` (today only the Plaid environment).
+- `settings`: the values of settings that aren't secret, as key/value text keyed by the `SettingId`'s name (today the Plaid environment and client ID).
 - `bank_connections`: one row per linked bank login, with its `provider` (`BankProvider`, only Plaid today, which carries its environment in `plaid_environment`), the provider's `external_id` (the Plaid Item ID), its status and sync cursor.
 - `bank_accounts`: the accounts each connection reports, deleted with their connection.
     - each one as the provider reports it, under its `external_id`, with a neutral `BankAccountKind` (checking, savings, credit card, loan, investment, other) that the provider's adapter derives
@@ -222,10 +223,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Secrets and Settings
 
+- `SettingId` in `models/settings.rs` is the one list of settings. Each one states its storage name and whether it's secret, and `SettingId::ALL` lists them all.
+- `SettingStorage` stores settings by their ID: secret ones in the `SecretStore` under `SecretKey::Setting(id)`, one at a time since the keyring has no batch, then the rest in `SettingsStore` (the SQLite `settings` table) as one batch in one transaction.
 - Secret values only go in `secrets/` (`SecretStore` with typed `SecretKey`s): `KeyringSecretStore` (the OS credential store).
-- Non-secret user preferences go in `SettingsStore` (SQLite `settings` table, typed `SettingKey`s, string values parsed by the owning service).
-- Secrets never cross IPC back to the UI.
-- `PlaidCredentialSource` reads the Plaid keys from a `SecretStore` and the environment from the `SettingsStore`. `PlaidSettingsService` (saving, reading and clearing the credentials) and `PlaidProvider` share one `Arc<PlaidCredentialSource>`, which resolves the current Plaid credentials.
+- Secrets never cross IPC back to the UI. A `Setting` reports a secret only as set, unset or unreadable.
+- `SettingsService` is generic, behind the `get_settings` and `update_settings` commands.
+    - It reads each setting on its own, so one it can't read shows as unreadable and can still be replaced.
+    - `update_settings` takes a list of `SettingChange`s (a value, or none to clear) for one setting or several that belong together.
+    - It hands each change to the `SettingRules` that own the setting, which normalize each value and check the combined result, and writes nothing if any check fails.
+    - Writes are all or nothing. The SQLite batch rolls back on its own, and if any write fails the service writes the earlier values back the same way. One lock keeps saves from interleaving.
+    - Every `SettingId` has exactly one owning `SettingRules`, which `SettingsService::new` checks.
+- A new setting is a `SettingId` variant, its rules and a field in its Settings section's form, with no new command.
+- `PlaidCredentialSource` reads the Plaid settings through `SettingStorage` and resolves the credentials for the selected environment, or for any environment whose secret is saved. `PlaidProvider` takes it as an `Arc`.
 - Access tokens never go in the database. They're `Secret`s under `SecretKey::PlaidAccessToken { connection_id }`, in a token `SecretStore` that `PlaidProvider` takes separately from its `PlaidCredentialSource` (the keyring on desktop).
 
 ### Bank Providers
@@ -252,13 +261,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - `http.rs`: `HttpPlaidClient`.
     - `sync.rs`: pages through `/transactions/sync` and translates Plaid's transactions into `BankChanges`.
     - `credentials.rs`: `PlaidCredentialSource`.
-    - `settings.rs`: `PlaidSettingsService`.
+    - `settings.rs`: `PlaidSettingRules`, the rules for the Plaid settings.
     - `mod.rs`: the shared error translation and country codes.
 - Kauri only reads from Plaid. Every `PlaidApi` call and every link product (`PlaidProduct`) reads data, except the calls that manage the connection itself: creating link tokens, exchanging the public token and removing an Item.
 - Never add a call or product that moves money or exposes what's needed to move it, such as Auth, Transfer or Payment Initiation.
 - `PlaidApi` has one method per Plaid call, each taking `&PlaidCredentials` because the user's keys can change at runtime.
 - `HttpPlaidClient` uses reqwest with rustls, sends credentials as `PLAID-CLIENT-ID`/`PLAID-SECRET` headers and pins `Plaid-Version`.
-- Neither `PlaidApi` nor `HttpPlaidClient` has business rules. `PlaidProvider` and `PlaidSettingsService` own product choices (link products, country codes, history days) and translate `PlaidError` into user-facing `AppError`s.
+- Neither `PlaidApi` nor `HttpPlaidClient` has business rules. `PlaidProvider` and `PlaidSettingRules` own product choices (link products, country codes, history days) and translate `PlaidError` into user-facing `AppError`s.
 - Plaid's dollar amounts are converted to integer cents when deserializing, keeping Plaid's sign convention (positive = money out).
 - The end-user ID Plaid needs (`client_user_id`) comes from the edge: Tauri commands pass a fixed local ID.
 
@@ -391,4 +400,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Settings holds only the Plaid credentials.
 - Kauri is bring-your-own-keys for now: the user enters their Plaid credentials and environment in Settings.
-- The Plaid client ID is an identifier, not a secret, so Settings shows it in full.
+- Each section is one form with one Save, and its fields are always editable, with no separate edit mode. Save sends only the settings that changed, and Discard changes goes back to the saved values.
+- The Plaid client ID is an identifier, not a secret, so Settings shows it in full. A saved secret shows as a `••••••••` placeholder, and leaving the field blank keeps it.
+- Each Plaid environment has its own secret, and the secret field is for the selected environment.
+- Switching environment always asks for that environment's secret, and saves both together.
+- A change that leaves the environment, client ID and that environment's secret all set is verified with Plaid first, and is saved only if Plaid accepts it. An incomplete setup saves without verifying.
+- Plaid counts as configured once all three are set. The UI works that out with `plaidConfigured` in `domain/settings.ts`.

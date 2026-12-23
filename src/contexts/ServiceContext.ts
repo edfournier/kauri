@@ -12,10 +12,10 @@ import type {
     MonthlyPlan,
     NewBudgetCategory,
     NewTransaction,
-    PlaidCredentialsInput,
     PlaidLinkSuccess,
     PlaidLinkToken,
-    PlaidSettings,
+    Setting,
+    SettingChange,
     TransactionClassification,
 } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
@@ -24,7 +24,7 @@ export interface Services {
     accounts: AccountService;
     transactions: TransactionService;
     budgets: BudgetService;
-    plaidSettings: PlaidSettingsService;
+    settings: SettingsService;
     banks: BankService;
 }
 
@@ -55,10 +55,9 @@ export interface BudgetService {
     copyMonthlyPlan(fromMonth: string, toMonth: string): Promise<MonthlyPlan>;
 }
 
-export interface PlaidSettingsService {
-    getSettings(): Promise<PlaidSettings>;
-    saveCredentials(credentials: PlaidCredentialsInput): Promise<PlaidSettings>;
-    clearCredentials(): Promise<void>;
+export interface SettingsService {
+    getSettings(): Promise<Setting[]>;
+    updateSettings(changes: SettingChange[]): Promise<Setting[]>;
 }
 
 export interface BankService {

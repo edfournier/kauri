@@ -3,12 +3,12 @@ import { LoadError } from "../../components/ui/LoadError";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { failedLoad } from "../../hooks/failed-load";
-import { usePlaidSettings } from "../../hooks/use-plaid";
+import { useSettings } from "../../hooks/use-settings";
 import { PlaidSettingsSection } from "./PlaidSettingsSection";
 
 export function SettingsPage() {
-    const plaidSettings = usePlaidSettings();
-    const loadFailure = failedLoad(plaidSettings);
+    const settings = useSettings();
+    const loadFailure = failedLoad(settings);
 
     return (
         <Page title="Settings">
@@ -22,9 +22,9 @@ export function SettingsPage() {
 
                 <div className="max-w-2xl">
                     {loadFailure ? (
-                        <LoadError title="Couldn't load your Plaid settings" failure={loadFailure} />
-                    ) : plaidSettings.data ? (
-                        <PlaidSettingsSection settings={plaidSettings.data} />
+                        <LoadError title="Couldn't load your settings" failure={loadFailure} />
+                    ) : settings.data ? (
+                        <PlaidSettingsSection settings={settings.data} />
                     ) : (
                         <Card aria-label="Loading settings" className="space-y-4 p-6">
                             <Skeleton className="h-4 w-40" />

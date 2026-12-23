@@ -8,12 +8,12 @@ import { createAppRouter } from "./router";
 import { StubAccountService } from "./services/stub/accounts";
 import { StubBankService } from "./services/stub/banks";
 import { StubBudgetService } from "./services/stub/budget";
-import { StubPlaidSettingsService } from "./services/stub/plaid";
+import { StubSettingsService } from "./services/stub/settings";
 import { StubTransactionService } from "./services/stub/transactions";
 import { TauriAccountService } from "./services/tauri/accounts";
 import { TauriBankService } from "./services/tauri/banks";
 import { TauriBudgetService } from "./services/tauri/budget";
-import { TauriPlaidSettingsService } from "./services/tauri/plaid";
+import { TauriSettingsService } from "./services/tauri/settings";
 import { TauriTransactionService } from "./services/tauri/transactions";
 import { ServiceProvider } from "./contexts/ServiceProvider";
 import type { Services } from "./contexts/ServiceContext";
@@ -22,9 +22,9 @@ import "./globals.css";
 const queryClient = createQueryClient();
 
 function stubServices(): Services {
-    const plaidSettings = new StubPlaidSettingsService();
+    const settings = new StubSettingsService();
     const transactions = new StubTransactionService();
-    const banks = new StubBankService(plaidSettings);
+    const banks = new StubBankService(settings);
 
     return {
         accounts: new StubAccountService((accountId) => {
@@ -33,7 +33,7 @@ function stubServices(): Services {
         }),
         transactions,
         budgets: new StubBudgetService(),
-        plaidSettings,
+        settings,
         banks,
     };
 }
@@ -43,7 +43,7 @@ const services: Services = isTauri()
           accounts: new TauriAccountService(),
           transactions: new TauriTransactionService(),
           budgets: new TauriBudgetService(),
-          plaidSettings: new TauriPlaidSettingsService(),
+          settings: new TauriSettingsService(),
           banks: new TauriBankService(),
       }
     : stubServices();
