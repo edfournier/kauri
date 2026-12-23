@@ -13,12 +13,11 @@ const typeOptions = Object.entries(accountTypeLabels).map(([value, label]) => ({
 type AccountDialogProps = {
     account?: Account;
     saving: boolean;
-    error?: string;
     onClose: () => void;
     onSave: (details: AccountDetails) => void;
 };
 
-export function AccountDialog({ account, saving, error, onClose, onSave }: AccountDialogProps) {
+export function AccountDialog({ account, saving, onClose, onSave }: AccountDialogProps) {
     const [name, setName] = useState(account?.name ?? "");
     const [accountType, setAccountType] = useState<AccountType>(account?.accountType ?? "checking");
     const [validationError, setValidationError] = useState("");
@@ -34,8 +33,6 @@ export function AccountDialog({ account, saving, error, onClose, onSave }: Accou
         }
         onSave({ name: normalizedName, accountType });
     }
-
-    const shownError = validationError || error;
 
     return (
         <Modal title={account ? "Edit account" : "Add account"} onClose={onClose} width="max-w-md">
@@ -65,7 +62,7 @@ export function AccountDialog({ account, saving, error, onClose, onSave }: Accou
                         onChange={(value) => setAccountType(value as AccountType)}
                     />
                 </Field>
-                {shownError && <Alert>{shownError}</Alert>}
+                {validationError && <Alert>{validationError}</Alert>}
                 <ModalFooter>
                     <Button onClick={onClose}>Cancel</Button>
                     <Button type="submit" variant="primary" disabled={saving}>

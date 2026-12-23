@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { syncNotice } from "../domain/banks";
 import { accountKeys } from "./use-accounts";
 import { budgetKeys } from "./use-budget";
+import { notify } from "./use-notices";
 import { transactionKeys } from "./use-transactions";
 import { useServices } from "./use-services";
 import type { BankAccountChanges, PlaidLinkSuccess } from "../gen/bindings";
@@ -46,6 +48,8 @@ export function useBankMutations() {
 
     const sync = useMutation({
         mutationFn: () => banks.syncBanks(),
+        meta: { errorPrefix: "Couldn't sync" },
+        onSuccess: (result) => notify.show(syncNotice(result)),
         onSettled: () =>
             Promise.all([
                 refreshBanks(),

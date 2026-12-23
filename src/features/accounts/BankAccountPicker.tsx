@@ -25,7 +25,6 @@ type BankAccountPickerProps = {
     accounts: Account[];
     afterConnect: boolean;
     saving: boolean;
-    error?: string;
     onSkip: () => void;
     onSave: (changes: BankAccountChanges) => void;
 };
@@ -80,7 +79,6 @@ export function BankAccountPicker({
     accounts,
     afterConnect,
     saving,
-    error,
     onSkip,
     onSave,
 }: BankAccountPickerProps) {
@@ -168,8 +166,6 @@ export function BankAccountPicker({
                 ) : (
                     <Alert tone="info">This bank has no accounts Kauri can add.</Alert>
                 )}
-
-                {error && <Alert>{error}</Alert>}
 
                 <ModalFooter>
                     <Button onClick={onSkip}>

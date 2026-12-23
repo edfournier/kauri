@@ -17,7 +17,6 @@ type TransferLinkDialogProps = {
     accounts: Account[];
     categories: BudgetCategory[];
     linking: boolean;
-    error: Error | null;
     onLink: (counterpartId: string) => void;
     onClose: () => void;
 };
@@ -27,7 +26,6 @@ export function TransferLinkDialog({
     accounts,
     categories,
     linking,
-    error,
     onLink,
     onClose,
 }: TransferLinkDialogProps) {
@@ -36,7 +34,6 @@ export function TransferLinkDialog({
 
     const options = candidates.data ?? [];
     const selectedId = options.some((candidate) => candidate.id === chosenId) ? chosenId : options[0]?.id;
-    const shownError = error ?? candidates.error;
 
     function categoryLabel(candidate: FinanceTransaction) {
         if (candidate.transfer) {
@@ -128,8 +125,6 @@ export function TransferLinkDialog({
                         </Alert>
                     )
                 )}
-
-                {shownError && <Alert>{shownError.message}</Alert>}
 
                 <ModalFooter>
                     <Button onClick={onClose}>{options.length ? "Cancel" : "Close"}</Button>

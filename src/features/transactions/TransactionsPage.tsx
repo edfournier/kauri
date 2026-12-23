@@ -1,20 +1,19 @@
 import { useState } from "react";
 import { Plus, RefreshCw, Search } from "lucide-react";
-import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { FilterPanel } from "../../components/ui/FilterPanel";
+import { LoadError } from "../../components/ui/LoadError";
 import { MonthSwitcher } from "../../components/ui/MonthSwitcher";
 import { Page } from "../../components/ui/Page";
-import { Toast } from "../../components/ui/Toast";
-import { syncNotice } from "../../domain/banks";
-import type { Notice } from "../../domain/notices";
 import { counted } from "../../domain/text";
 import type { TransactionFilters } from "../../domain/transactions";
 import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
+import { failedLoad } from "../../hooks/failed-load";
 import { useAccounts } from "../../hooks/use-accounts";
 import { useBankMutations } from "../../hooks/use-banks";
 import { useCategories } from "../../hooks/use-categories";
+import { notify } from "../../hooks/use-notices";
 import { useTransactionMutations, useTransactions } from "../../hooks/use-transactions";
 import { useTransactionStore } from "./transaction-store";
 import { TransactionDialog } from "./TransactionDialog";
@@ -49,7 +48,6 @@ export function TransactionsPage() {
 
     const [dialogOpen, setDialogOpen] = useState(false);
     const [linking, setLinking] = useState<FinanceTransaction>();
-    const [toast, setToast] = useState<Notice>();
 
     const filters: TransactionFilters = {
         month,
@@ -65,6 +63,8 @@ export function TransactionsPage() {
     const accountsQuery = useAccounts();
     const accounts = accountsQuery.data ?? [];
 
+    const loadFailure = failedLoad(transactions, categoriesQuery, accountsQuery);
+
     const mutations = useTransactionMutations();
     const { sync } = useBankMutations();
 
@@ -72,14 +72,9 @@ export function TransactionsPage() {
         mutations.create.mutate(transaction, {
             onSuccess: () => {
                 setDialogOpen(false);
-                setToast({ message: "Transaction added" });
+                notify.success("Transaction added");
             },
         });
-    }
-
-    function openTransferLink(transaction: FinanceTransaction) {
-        mutations.linkTransfer.reset();
-        setLinking(transaction);
     }
 
     function linkTransfer(transactionId: string, counterpartId: string) {
@@ -88,7 +83,7 @@ export function TransactionsPage() {
             {
                 onSuccess: () => {
                     setLinking(undefined);
-                    setToast({ message: "Transfer linked" });
+                    notify.success("Transfer linked");
                 },
             },
         );
@@ -96,24 +91,9 @@ export function TransactionsPage() {
 
     function unlinkTransfer(transactionId: string) {
         mutations.unlinkTransfer.mutate(transactionId, {
-            onSuccess: () => setToast({ message: "Transfer unlinked" }),
+            onSuccess: () => notify.success("Transfer unlinked"),
         });
     }
-
-    function syncTransactions() {
-        sync.mutate(undefined, {
-            onSuccess: (result) => setToast(syncNotice(result)),
-        });
-    }
-
-    const error =
-        transactions.error ??
-        categoriesQuery.error ??
-        accountsQuery.error ??
-        mutations.create.error ??
-        mutations.classify.error ??
-        mutations.unlinkTransfer.error ??
-        sync.error;
 
     return (
         <Page
@@ -124,12 +104,17 @@ export function TransactionsPage() {
                     <Button
                         icon={RefreshCw}
                         iconClassName={sync.isPending ? "animate-spin" : ""}
-                        onClick={syncTransactions}
+                        onClick={() => sync.mutate()}
                         disabled={sync.isPending}
                     >
                         {sync.isPending ? "Syncing…" : "Sync"}
                     </Button>
-                    <Button variant="primary" icon={Plus} onClick={() => setDialogOpen(true)}>
+                    <Button
+                        variant="primary"
+                        icon={Plus}
+                        onClick={() => setDialogOpen(true)}
+                        disabled={!accountsQuery.data || !categoriesQuery.data}
+                    >
                         Add transaction
                     </Button>
                 </>
@@ -185,9 +170,9 @@ export function TransactionsPage() {
                 />
             </FilterPanel>
 
-            {error && <Alert className="mb-4">{error instanceof Error ? error.message : String(error)}</Alert>}
-
-            {transactions.isPending ? (
+            {loadFailure ? (
+                <LoadError title="Couldn't load your transactions" failure={loadFailure} />
+            ) : transactions.isPending ? (
                 <TransactionTableSkeleton />
             ) : (
                 <TransactionTable
@@ -204,13 +189,15 @@ export function TransactionsPage() {
                     onClassify={(transactionId, classification) =>
                         mutations.classify.mutate({ transactionId, classification })
                     }
-                    onLinkTransfer={openTransferLink}
+                    onLinkTransfer={setLinking}
                     onUnlinkTransfer={unlinkTransfer}
                 />
             )}
-            <div className="mt-4 text-right text-xs text-fg-muted tabular-nums">
-                {counted(transactions.data?.length ?? 0, "transaction", "transactions")}
-            </div>
+            {!loadFailure && (
+                <div className="mt-4 text-right text-xs text-fg-muted tabular-nums">
+                    {counted(transactions.data?.length ?? 0, "transaction", "transactions")}
+                </div>
+            )}
 
             {dialogOpen && (
                 <TransactionDialog
@@ -226,12 +213,10 @@ export function TransactionsPage() {
                     accounts={accounts}
                     categories={categories}
                     linking={mutations.linkTransfer.isPending}
-                    error={mutations.linkTransfer.error}
                     onLink={(counterpartId) => linkTransfer(linking.id, counterpartId)}
                     onClose={() => setLinking(undefined)}
                 />
             )}
-            {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}
         </Page>
     );
 }
