@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 
 use super::api::{PlaidBalances, TransactionsUpdateStatus};
 use super::credentials::secret_setting;
@@ -29,6 +30,7 @@ pub struct FakePlaidApi {
     pub remove_unreachable: AtomicBool,
     pub sync_pages: Mutex<HashMap<String, VecDeque<PlaidResult<TransactionsSyncPage>>>>,
     pub sync_calls: Mutex<Vec<(String, Option<String>)>>,
+    pub during_sync: Mutex<VecDeque<BoxFuture<'static, ()>>>,
 }
 
 impl FakePlaidApi {
@@ -39,6 +41,10 @@ impl FakePlaidApi {
             .entry(access_token.to_string())
             .or_default()
             .push_back(page);
+    }
+
+    pub fn run_during_sync(&self, work: BoxFuture<'static, ()>) {
+        self.during_sync.lock().unwrap().push_back(work);
     }
 
     pub fn sync_cursors(&self, access_token: &str) -> Vec<Option<String>> {
@@ -244,6 +250,11 @@ impl PlaidApi for FakePlaidApi {
             .lock()
             .unwrap()
             .push((access_token.clone(), cursor.map(String::from)));
+
+        let during = self.during_sync.lock().unwrap().pop_front();
+        if let Some(work) = during {
+            work.await;
+        }
 
         let queued = self
             .sync_pages

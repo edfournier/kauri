@@ -7,7 +7,7 @@ use crate::error::AppResult;
 use crate::models::{BankConnection, BankConnectionStatus, BankProvider, TransactionSource};
 use crate::providers::{BankChanges, BankTransaction, RemovedBankTransaction};
 use crate::service::dates::{days_apart, days_before, validated_date};
-use crate::store::{BankSyncUpdate, ImportedTransaction, MatchCandidate, TransactionStore};
+use crate::store::{BankSyncTransaction, BankSyncUpdate, ImportedTransaction, MatchCandidate};
 
 const DEFAULT_DESCRIPTION: &str = "Bank transaction";
 const MATCH_DAYS: u64 = 3;
@@ -327,14 +327,14 @@ fn oldest_reported_dates<'a>(
 
 pub(super) async fn load_snapshot(
     connection: &BankConnection,
-    transactions: &dyn TransactionStore,
+    sync: &mut dyn BankSyncTransaction,
 ) -> AppResult<SyncSnapshot> {
-    let imported = transactions.list_imported_transactions(&connection.id).await?;
+    let imported = sync.list_imported_transactions(&connection.id).await?;
 
     let mut candidates = HashMap::new();
     for feed in feeds(connection).values() {
         let from = days_before(feed.import_from, MATCH_DAYS)?;
-        let found = transactions
+        let found = sync
             .list_match_candidates(feed.account_id, feed.bank_account_id, &from)
             .await?;
         candidates.insert(feed.bank_account_id.to_string(), found);
@@ -441,6 +441,7 @@ mod tests {
     };
     use crate::store::{
         AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, CategoryStore, SqliteStore,
+        TransactionStore,
     };
 
     const IMPORT_FROM: &str = "2026-11-01";
@@ -532,7 +533,9 @@ mod tests {
         changes: BankChanges,
         expected_cursor: Option<String>,
     ) -> BankSyncUpdate {
-        let snapshot = load_snapshot(connection, store).await.unwrap();
+        let mut sync = store.begin_bank_sync().await.unwrap();
+        let snapshot = load_snapshot(connection, sync.as_mut()).await.unwrap();
+        drop(sync);
         plan_sync(
             connection,
             &snapshot,

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use futures_util::future::join_all;
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::dates::{days_before, now_timestamp, today};
@@ -12,20 +11,20 @@ use crate::models::{
     Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankConnectionStatus,
     BankDisconnection, BankLinkResult, BankLinkStart, BankProviderKind, BankSyncFailure, BankSyncResult,
 };
-use crate::providers::{BankProviderAdapter, BankSyncError, LinkedBank, ReportedBankAccount};
+use crate::providers::{BankChanges, BankProviderAdapter, BankSyncError, LinkedBank, ReportedBankAccount};
 use crate::store::{
     AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, TransactionStore,
 };
 
 const NEW_LINK_HISTORY_DAYS: u64 = 90;
 const LINK_OVERLAP_DAYS: u64 = 7;
+const SYNC_ATTEMPTS: usize = 2;
 
 pub struct BankService {
     providers: Vec<Arc<dyn BankProviderAdapter>>,
     connections: Arc<dyn BankConnectionStore>,
     accounts: Arc<dyn AccountStore>,
     transactions: Arc<dyn TransactionStore>,
-    changes: Mutex<()>,
 }
 
 fn bank_account_name(name: &str) -> String {
@@ -92,7 +91,6 @@ impl BankService {
             connections,
             accounts,
             transactions,
-            changes: Mutex::new(()),
         }
     }
 
@@ -127,8 +125,6 @@ impl BankService {
     }
 
     pub async fn update_accounts(&self, connection_id: &str, changes: &BankAccountChanges) -> AppResult<Vec<Account>> {
-        let _changing = self.changes.lock().await;
-
         let Some(connection) = self.connections.find_bank_connection(connection_id).await? else {
             return Err(AppError::new("That bank is no longer connected."));
         };
@@ -246,18 +242,17 @@ impl BankService {
     }
 
     pub async fn sync_banks(&self) -> AppResult<BankSyncResult> {
-        let _changing = self.changes.lock().await;
-
         let connections = self.connections.list_bank_connections().await?;
-        let synced = join_all(connections.iter().map(|connection| self.sync_bank(connection))).await;
+        let synced = join_all(connections.iter().map(|connection| self.sync_bank(&connection.id))).await;
 
-        let mut result = BankSyncResult {
-            banks: connections.len() as u32,
-            ..BankSyncResult::default()
-        };
+        let mut result = BankSyncResult::default();
         for (connection, synced) in connections.iter().zip(synced) {
+            if !matches!(synced, Ok(None)) {
+                result.banks += 1;
+            }
             match synced {
-                Ok(counts) => {
+                Ok(None) => {}
+                Ok(Some(counts)) => {
                     result.added += counts.added;
                     result.updated += counts.updated;
                     result.matched += counts.matched;
@@ -273,33 +268,59 @@ impl BankService {
         Ok(result)
     }
 
-    async fn sync_bank(&self, connection: &BankConnection) -> AppResult<SyncCounts> {
-        let cursor = self.connections.find_sync_cursor(&connection.id).await?;
+    async fn sync_bank(&self, connection_id: &str) -> AppResult<Option<SyncCounts>> {
+        for _ in 0..SYNC_ATTEMPTS {
+            let Some(connection) = self.connections.find_bank_connection(connection_id).await? else {
+                return Ok(None);
+            };
+            let cursor = self.connections.find_sync_cursor(connection_id).await?;
 
+            let changes = match self.fetch_changes(&connection, cursor.as_deref()).await {
+                Ok(changes) => changes,
+                Err(error) => {
+                    if self.connections.find_bank_connection(connection_id).await?.is_none() {
+                        return Ok(None);
+                    }
+                    return Err(error);
+                }
+            };
+
+            let mut sync = self.connections.begin_bank_sync().await?;
+            let Some(connection) = sync.find_bank_connection(connection_id).await? else {
+                return Ok(None);
+            };
+            if sync.find_sync_cursor(connection_id).await? != cursor {
+                continue;
+            }
+
+            let snapshot = load_snapshot(&connection, sync.as_mut()).await?;
+            let planned = plan_sync(&connection, &snapshot, changes, cursor, now_timestamp())?;
+            sync.apply_bank_sync(&planned.update).await?;
+            sync.commit().await?;
+            return Ok(Some(planned.counts));
+        }
+
+        Err(AppError::new("This bank changed while it was syncing. Sync again."))
+    }
+
+    async fn fetch_changes(&self, connection: &BankConnection, cursor: Option<&str>) -> AppResult<BankChanges> {
         let fetched = self
             .provider(connection.provider.kind())?
-            .fetch_changes(connection, cursor.as_deref())
+            .fetch_changes(connection, cursor)
             .await;
-        let changes = match fetched {
-            Ok(changes) => changes,
+        match fetched {
+            Ok(changes) => Ok(changes),
             Err(BankSyncError::SignInNeeded) => {
                 self.connections
                     .set_bank_connection_status(&connection.id, BankConnectionStatus::ReconnectRequired)
                     .await?;
-                return Err(AppError::new("The bank needs you to sign in again."));
+                Err(AppError::new("The bank needs you to sign in again."))
             }
-            Err(BankSyncError::Failed(error)) => return Err(error),
-        };
-
-        let snapshot = load_snapshot(connection, self.transactions.as_ref()).await?;
-        let planned = plan_sync(connection, &snapshot, changes, cursor, now_timestamp())?;
-        self.connections.apply_bank_sync(&planned.update).await?;
-        Ok(planned.counts)
+            Err(BankSyncError::Failed(error)) => Err(error),
+        }
     }
 
     pub async fn disconnect_bank(&self, id: &str) -> AppResult<BankDisconnection> {
-        let _changing = self.changes.lock().await;
-
         let Some(connection) = self.connections.find_bank_connection(id).await? else {
             return Err(AppError::new("That bank is no longer connected."));
         };
@@ -1401,6 +1422,122 @@ mod tests {
         assert_eq!(moved.account_id, added[0].id);
         assert!(!moved.bank_linked);
         transactions.delete_transaction(&old.id).await.unwrap();
+    }
+
+    fn queue_purchase(api: &FakePlaidApi, cents: i64) {
+        api.queue_sync(
+            "access-sandbox-1",
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &recent_date(), cents)],
+                &[],
+                "cursor-1",
+                false,
+            )),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_row_deleted_while_the_bank_fetches_is_not_matched_and_the_bank_transaction_is_kept() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            _,
+            account_id,
+        ) = synced_checking().await;
+        let mut typed = manual_transaction("typed", &account_id, &recent_date());
+        typed.amount_cents = -2_000;
+        store.insert_transaction(&typed).await.unwrap();
+        queue_purchase(&api, 2_000);
+        let deleting = store.clone();
+        api.run_during_sync(Box::pin(async move {
+            assert!(deleting.delete_transaction("typed").await.unwrap());
+        }));
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert_eq!((result.added, result.matched), (1, 0));
+        let rows = account_transactions(&store, &account_id).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].description, "Purchase t1");
+    }
+
+    #[tokio::test]
+    async fn a_cursor_that_moves_while_the_bank_fetches_restarts_the_sync() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            connection,
+            account_id,
+        ) = synced_checking().await;
+        queue_purchase(&api, 2_000);
+        let moving = store.clone();
+        let connection_id = connection.id.clone();
+        api.run_during_sync(Box::pin(async move {
+            moving.set_sync_cursor(&connection_id, "moved").await.unwrap();
+        }));
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert!(result.failures.is_empty());
+        assert_eq!(api.sync_cursors("access-sandbox-1"), [None, Some("moved".into())]);
+        assert!(account_transactions(&store, &account_id).await.is_empty());
+        assert_eq!(
+            store.find_sync_cursor(&connection.id).await.unwrap().as_deref(),
+            Some("moved")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bank_that_keeps_changing_while_it_syncs_is_reported_and_left_as_it_was() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            connection,
+            account_id,
+        ) = synced_checking().await;
+        queue_purchase(&api, 2_000);
+        for cursor in ["moved-1", "moved-2"] {
+            let moving = store.clone();
+            let connection_id = connection.id.clone();
+            api.run_during_sync(Box::pin(async move {
+                moving.set_sync_cursor(&connection_id, cursor).await.unwrap();
+            }));
+        }
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert_eq!(result.banks, 1);
+        assert!(result.failures[0].message.contains("changed while it was syncing"));
+        assert!(account_transactions(&store, &account_id).await.is_empty());
+        assert_eq!(
+            store.find_sync_cursor(&connection.id).await.unwrap().as_deref(),
+            Some("moved-2")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bank_disconnected_while_it_fetches_is_left_out() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            connection,
+            account_id,
+        ) = synced_checking().await;
+        queue_purchase(&api, 2_000);
+        let disconnecting = store.clone();
+        let connection_id = connection.id.clone();
+        api.run_during_sync(Box::pin(async move {
+            assert!(disconnecting.delete_bank_connection(&connection_id).await.unwrap());
+        }));
+
+        let result = service.sync_banks().await.unwrap();
+
+        assert_eq!(result, BankSyncResult::default());
+        assert!(account_transactions(&store, &account_id).await.is_empty());
     }
 
     #[tokio::test]

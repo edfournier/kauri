@@ -27,9 +27,24 @@ pub trait BankConnectionStore: Send + Sync {
     async fn insert_bank_connection(&self, connection: &BankConnection) -> AppResult<()>;
     async fn update_bank_links(&self, update: &BankLinkUpdate) -> AppResult<()>;
     async fn find_sync_cursor(&self, connection_id: &str) -> AppResult<Option<String>>;
-    async fn apply_bank_sync(&self, update: &BankSyncUpdate) -> AppResult<()>;
+    async fn begin_bank_sync(&self) -> AppResult<Box<dyn BankSyncTransaction>>;
     async fn set_bank_connection_status(&self, id: &str, status: BankConnectionStatus) -> AppResult<()>;
     async fn delete_bank_connection(&self, id: &str) -> AppResult<bool>;
+}
+
+#[async_trait]
+pub trait BankSyncTransaction: Send {
+    async fn find_bank_connection(&mut self, id: &str) -> AppResult<Option<BankConnection>>;
+    async fn find_sync_cursor(&mut self, connection_id: &str) -> AppResult<Option<String>>;
+    async fn list_imported_transactions(&mut self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>>;
+    async fn list_match_candidates(
+        &mut self,
+        account_id: &str,
+        bank_account_id: &str,
+        from: &str,
+    ) -> AppResult<Vec<MatchCandidate>>;
+    async fn apply_bank_sync(&mut self, update: &BankSyncUpdate) -> AppResult<()>;
+    async fn commit(self: Box<Self>) -> AppResult<()>;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -112,14 +127,7 @@ pub trait PlanStore: Send + Sync {
 pub trait TransactionStore: Send + Sync {
     async fn list_transactions(&self, query: &TransactionQuery) -> AppResult<Vec<FinanceTransaction>>;
     async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>>;
-    async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>>;
     async fn newest_transaction_date(&self, account_id: &str, on_or_before: &str) -> AppResult<Option<String>>;
-    async fn list_match_candidates(
-        &self,
-        account_id: &str,
-        bank_account_id: &str,
-        from: &str,
-    ) -> AppResult<Vec<MatchCandidate>>;
     async fn insert_transaction(&self, transaction: &FinanceTransaction) -> AppResult<()>;
     async fn set_transaction_classification(
         &self,

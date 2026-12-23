@@ -2,8 +2,11 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 
+use sqlx::SqliteConnection;
+
+use super::bank_sync::SqliteBankSync;
 use super::{parsed, SqliteStore};
-use crate::store::{BankConnectionStore, BankLinkUpdate, BankSyncUpdate, ImportedTransaction};
+use crate::store::{BankConnectionStore, BankLinkUpdate, BankSyncTransaction, BankSyncUpdate, ImportedTransaction};
 use crate::{
     AppError, AppResult, BankAccount, BankAccountKind, BankConnection, BankConnectionStatus, BankProvider,
     BankProviderKind, PlaidEnvironment,
@@ -172,6 +175,90 @@ fn bind_imported<'q>(
         .bind(imported.source.as_str())
 }
 
+pub(super) async fn find_connection(db: &mut SqliteConnection, id: &str) -> AppResult<Option<BankConnection>> {
+    let Some(row) = sqlx::query_as::<_, ConnectionRow>(GET_CONNECTION_SQL)
+        .bind(id)
+        .fetch_optional(&mut *db)
+        .await?
+    else {
+        return Ok(None);
+    };
+
+    let accounts = sqlx::query_as::<_, AccountRow>(GET_ACCOUNTS_SQL)
+        .bind(id)
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .map(account)
+        .collect::<AppResult<Vec<_>>>()?;
+
+    connection(row, accounts).map(Some)
+}
+
+pub(super) async fn sync_cursor(db: &mut SqliteConnection, connection_id: &str) -> AppResult<Option<String>> {
+    let cursor = sqlx::query_scalar::<_, Option<String>>("SELECT sync_cursor FROM bank_connections WHERE id = ?1")
+        .bind(connection_id)
+        .fetch_optional(&mut *db)
+        .await?;
+    Ok(cursor.flatten())
+}
+
+pub(super) async fn apply_sync(db: &mut SqliteConnection, update: &BankSyncUpdate) -> AppResult<()> {
+    for id in &update.deletes {
+        sqlx::query("DELETE FROM transactions WHERE id = ?1")
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+    }
+
+    for id in &update.unlinks {
+        sqlx::query(UNLINK_SQL).bind(id).execute(&mut *db).await?;
+    }
+
+    for imported in update.updates.iter().chain(&update.links) {
+        sqlx::query(RELEASE_SQL).bind(&imported.id).execute(&mut *db).await?;
+    }
+
+    for imported in &update.links {
+        sqlx::query(LINK_SQL)
+            .bind(&imported.bank_account_id)
+            .bind(&imported.external_id)
+            .bind(&imported.id)
+            .bind(&imported.account_id)
+            .execute(&mut *db)
+            .await?;
+    }
+
+    for imported in &update.updates {
+        bind_imported(sqlx::query(UPDATE_IMPORTED_SQL), imported)
+            .bind(&imported.id)
+            .bind(&imported.account_id)
+            .execute(&mut *db)
+            .await?;
+    }
+
+    for imported in &update.inserts {
+        let query = sqlx::query(INSERT_IMPORTED_SQL)
+            .bind(&imported.id)
+            .bind(&imported.account_id);
+        bind_imported(query, imported).execute(&mut *db).await?;
+    }
+
+    let finished = sqlx::query(FINISH_SYNC_SQL)
+        .bind(&update.cursor)
+        .bind(&update.synced_at)
+        .bind(update.status.as_str())
+        .bind(&update.connection_id)
+        .bind(&update.expected_cursor)
+        .execute(&mut *db)
+        .await?;
+    if finished.rows_affected() == 0 {
+        return Err(AppError::new("This bank changed while it was syncing. Sync again."));
+    }
+
+    Ok(())
+}
+
 #[async_trait]
 impl BankConnectionStore for SqliteStore {
     async fn list_bank_connections(&self) -> AppResult<Vec<BankConnection>> {
@@ -202,23 +289,7 @@ impl BankConnectionStore for SqliteStore {
     }
 
     async fn find_bank_connection(&self, id: &str) -> AppResult<Option<BankConnection>> {
-        let Some(row) = sqlx::query_as::<_, ConnectionRow>(GET_CONNECTION_SQL)
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?
-        else {
-            return Ok(None);
-        };
-
-        let accounts = sqlx::query_as::<_, AccountRow>(GET_ACCOUNTS_SQL)
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await?
-            .into_iter()
-            .map(account)
-            .collect::<AppResult<Vec<_>>>()?;
-
-        connection(row, accounts).map(Some)
+        find_connection(&mut *self.pool.acquire().await?, id).await
     }
 
     async fn insert_bank_connection(&self, connection: &BankConnection) -> AppResult<()> {
@@ -309,73 +380,11 @@ impl BankConnectionStore for SqliteStore {
     }
 
     async fn find_sync_cursor(&self, connection_id: &str) -> AppResult<Option<String>> {
-        let cursor = sqlx::query_scalar::<_, Option<String>>("SELECT sync_cursor FROM bank_connections WHERE id = ?1")
-            .bind(connection_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(cursor.flatten())
+        sync_cursor(&mut *self.pool.acquire().await?, connection_id).await
     }
 
-    async fn apply_bank_sync(&self, update: &BankSyncUpdate) -> AppResult<()> {
-        let mut transaction = self.pool.begin().await?;
-
-        for id in &update.deletes {
-            sqlx::query("DELETE FROM transactions WHERE id = ?1")
-                .bind(id)
-                .execute(&mut *transaction)
-                .await?;
-        }
-
-        for id in &update.unlinks {
-            sqlx::query(UNLINK_SQL).bind(id).execute(&mut *transaction).await?;
-        }
-
-        for imported in update.updates.iter().chain(&update.links) {
-            sqlx::query(RELEASE_SQL)
-                .bind(&imported.id)
-                .execute(&mut *transaction)
-                .await?;
-        }
-
-        for imported in &update.links {
-            sqlx::query(LINK_SQL)
-                .bind(&imported.bank_account_id)
-                .bind(&imported.external_id)
-                .bind(&imported.id)
-                .bind(&imported.account_id)
-                .execute(&mut *transaction)
-                .await?;
-        }
-
-        for imported in &update.updates {
-            bind_imported(sqlx::query(UPDATE_IMPORTED_SQL), imported)
-                .bind(&imported.id)
-                .bind(&imported.account_id)
-                .execute(&mut *transaction)
-                .await?;
-        }
-
-        for imported in &update.inserts {
-            let query = sqlx::query(INSERT_IMPORTED_SQL)
-                .bind(&imported.id)
-                .bind(&imported.account_id);
-            bind_imported(query, imported).execute(&mut *transaction).await?;
-        }
-
-        let finished = sqlx::query(FINISH_SYNC_SQL)
-            .bind(&update.cursor)
-            .bind(&update.synced_at)
-            .bind(update.status.as_str())
-            .bind(&update.connection_id)
-            .bind(&update.expected_cursor)
-            .execute(&mut *transaction)
-            .await?;
-        if finished.rows_affected() == 0 {
-            return Err(AppError::new("This bank changed while it was syncing. Sync again."));
-        }
-
-        transaction.commit().await?;
-        Ok(())
+    async fn begin_bank_sync(&self) -> AppResult<Box<dyn BankSyncTransaction>> {
+        Ok(Box::new(SqliteBankSync::begin(&self.pool).await?))
     }
 
     async fn set_bank_connection_status(&self, id: &str, status: BankConnectionStatus) -> AppResult<()> {
