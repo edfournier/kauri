@@ -1,16 +1,14 @@
-import { useState } from "react";
-import { Alert } from "../../components/ui/Alert";
 import { Card } from "../../components/ui/Card";
+import { LoadError } from "../../components/ui/LoadError";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
-import { Toast } from "../../components/ui/Toast";
+import { failedLoad } from "../../hooks/failed-load";
 import { usePlaidSettings } from "../../hooks/use-plaid";
 import { PlaidSettingsSection } from "./PlaidSettingsSection";
 
 export function SettingsPage() {
-    const [toast, setToast] = useState("");
-
     const plaidSettings = usePlaidSettings();
+    const loadFailure = failedLoad(plaidSettings);
 
     return (
         <Page title="Settings">
@@ -23,10 +21,10 @@ export function SettingsPage() {
                 </div>
 
                 <div className="max-w-2xl">
-                    {plaidSettings.error ? (
-                        <Alert>{plaidSettings.error.message}</Alert>
+                    {loadFailure ? (
+                        <LoadError title="Couldn't load your Plaid settings" failure={loadFailure} />
                     ) : plaidSettings.data ? (
-                        <PlaidSettingsSection settings={plaidSettings.data} onNotice={setToast} />
+                        <PlaidSettingsSection settings={plaidSettings.data} />
                     ) : (
                         <Card aria-label="Loading settings" className="space-y-4 p-6">
                             <Skeleton className="h-4 w-40" />
@@ -36,8 +34,6 @@ export function SettingsPage() {
                     )}
                 </div>
             </div>
-
-            {toast && <Toast message={toast} onClose={() => setToast("")} />}
         </Page>
     );
 }

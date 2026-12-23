@@ -85,27 +85,32 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### UI Components
 
 - Each page renders in `Page` (title, description, actions).
-- Build screens from `components/ui`: `Button`, `IconButton`, `Card`, `StatCard`, `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Money`, `FlowIcon` (the money in, money out or transfer icon), `SegmentedControl`, `MonthSwitcher`, and `Modal` with `ModalFooter` for its buttons.
+- Build screens from `components/ui`: `Button`, `IconButton`, `Card`, `StatCard`, `Badge`, `Alert`, `EmptyState`, `LoadError`, `Skeleton`, `Money`, `FlowIcon` (the money in, money out or transfer icon), `SegmentedControl`, `MonthSwitcher`, and `Modal` with `ModalFooter` for its buttons.
 - Use the reusable components in `components/ui` wherever possible, and add to them rather than building one-off versions.
-- `Modal` and `Toast` render in a portal on `document.body`, like `DropdownPopover`.
+- `Modal` and the `Toaster` render in a portal on `document.body`, like `DropdownPopover`.
 - Loading states use `Skeleton` shapes, not text.
 - Lists the user picks rows from (`BankAccountPicker`, `TransferLinkDialog`) use `SelectionList` and `SelectionRow`. Every row has the same height, a click anywhere on a row selects it, and selected rows are highlighted in green.
 
 ### UI Dialogs and Notices
 
 - For confirmations, prefer a `ConfirmDialog` over swapping buttons in place.
-- Show success notices in a `Toast`.
+- Errors and notices show as toasts in the bottom right, above everything else, never as boxes inside a page or dialog.
+    - Call `notify.success`, `notify.info` or `notify.error` from `hooks/use-notices.ts`. The `Toaster` in `App.tsx` stacks up to three, and a repeated message restarts its timer.
+    - Failed queries and mutations become error toasts on their own, through the `QueryClient`'s caches in `query-client.ts`. A mutation can set `meta.errorPrefix` to lead its message (the bank sync uses "Couldn't sync").
+    - A dialog whose save fails stays open, so the user can retry while the toast explains why.
+- A page whose data fails to load shows `LoadError` in place of its content, with Try again, never its empty state. `failedLoad` in `hooks/failed-load.ts` picks out the page's failed queries, and actions that need the missing data are disabled.
+- Form validation and similar notes about what's on screen stay inline, in an `Alert` (an empty list's note uses the `info` tone).
 - Avoid popups on popups: editors that already open in a `Modal`, like Manage categories, use a single Save button and no extra confirmations.
 
 ## Repo Organization
 
 - `src/`: the React app and Vite root (`index.html` is the entry, and the build goes to `dist/`)
     - `features/`: one folder per page (`accounts`, `budget`, `transactions`, `settings`) with its components
-    - `components/ui/`: shared primitives (`Modal`, `ConfirmDialog`, `Toast`, `FilterDropdown`, ...)
+    - `components/ui/`: shared primitives (`Modal`, `ConfirmDialog`, `Toaster`, `FilterDropdown`, ...)
     - `contexts/`: the service interfaces and `ServiceProvider`
     - `services/tauri/`: services that call Rust commands
     - `services/stub/`: in-memory demo services for the browser
-    - `hooks/`: TanStack Query hooks, and `use-connect-bank.ts`, which runs the Plaid Link flow over them
+    - `hooks/`: TanStack Query hooks, `use-connect-bank.ts`, which runs the Plaid Link flow over them, and `use-notices.ts`, the toast store
     - `domain/`: UI-independent logic (money, budget calculations, account helpers)
     - `gen/`: TS bindings generated from Rust, committed and never edited
 - `src-tauri/`: the Tauri shell and all Rust code, in one crate
@@ -151,9 +156,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Server state is TanStack Query via `src/hooks/use-*.ts`, which wrap the services and export query-key factories (e.g. `transactionKeys`).
 - Mutations invalidate by key prefix, and some invalidate more.
     - Category mutations also invalidate the transaction and budget caches, because deleting a category clears it from transactions.
-    - The bank `sync` mutation in `use-banks.ts` invalidates the bank, account, transaction and budget caches.
+    - The bank `sync` mutation in `use-banks.ts` invalidates the bank, account, transaction and budget caches, and shows its result as a toast itself, so it still shows after the user leaves the page.
 - The transaction `classify` mutation in `use-transactions.ts` also does an optimistic update with rollback.
-- Client state: the transaction page filters are kept in a Zustand store (`features/transactions/transaction-store.ts`).
+- Client state lives in Zustand stores: the transaction page filters (`features/transactions/transaction-store.ts`) and the toasts (`hooks/use-notices.ts`).
 - Domain logic (money in integer cents, budget calculations, account helpers) lives in `src/domain/`, separate from components.
 - Routing is TanStack Router with code-based routes in `src/router.tsx`, and `App.tsx` is the root layout (sidebar + `<Outlet />`).
 - `main.tsx` uses hash history under Tauri and browser history on the web.

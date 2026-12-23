@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { Plus, Undo2, X } from "lucide-react";
 import type { BudgetCategory, CategoryKind } from "../../gen/bindings";
 import type { CategoryChanges } from "../../hooks/use-categories";
-import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { Modal, ModalFooter } from "../../components/ui/Modal";
@@ -13,7 +12,6 @@ type CategoryManagerDialogProps = {
     categories: BudgetCategory[];
     initialKind: CategoryKind;
     saving: boolean;
-    error?: string;
     onClose: () => void;
     onSave: (changes: CategoryChanges) => void;
 };
@@ -33,7 +31,6 @@ export function CategoryManagerDialog({
     categories,
     initialKind,
     saving,
-    error,
     onClose,
     onSave,
 }: CategoryManagerDialogProps) {
@@ -95,8 +92,6 @@ export function CategoryManagerDialog({
             description="Add, rename or remove categories. Removed categories are cleared from their transactions."
             onClose={onClose}
         >
-            {error && <Alert className="mb-4">{error}</Alert>}
-
             <SegmentedControl value={kind} options={categoryKindTabs} ariaLabel="Category kind" onChange={setKind} />
 
             <ul className="mt-4 space-y-1.5">

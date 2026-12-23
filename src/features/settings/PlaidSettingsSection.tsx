@@ -4,12 +4,12 @@ import type { PlaidSettings } from "../../gen/bindings";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { notify } from "../../hooks/use-notices";
 import { usePlaidMutations } from "../../hooks/use-plaid";
 import { PlaidCredentialsForm } from "./PlaidCredentialsForm";
 
 type PlaidSettingsSectionProps = {
     settings: PlaidSettings;
-    onNotice: (message: string) => void;
 };
 
 const environmentLabels = {
@@ -17,11 +17,7 @@ const environmentLabels = {
     production: "Production",
 };
 
-function errorMessage(error: unknown) {
-    return error instanceof Error ? error.message : undefined;
-}
-
-export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectionProps) {
+export function PlaidSettingsSection({ settings }: PlaidSettingsSectionProps) {
     const [editing, setEditing] = useState(false);
     const [confirmingRemoval, setConfirmingRemoval] = useState(false);
 
@@ -43,20 +39,12 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
                 <PlaidCredentialsForm
                     initialEnvironment={settings.environment ?? undefined}
                     saving={mutations.save.isPending}
-                    error={errorMessage(mutations.save.error)}
-                    onCancel={
-                        editing
-                            ? () => {
-                                  setEditing(false);
-                                  mutations.save.reset();
-                              }
-                            : undefined
-                    }
+                    onCancel={editing ? () => setEditing(false) : undefined}
                     onSave={(credentials) =>
                         mutations.save.mutate(credentials, {
                             onSuccess: () => {
                                 setEditing(false);
-                                onNotice("Plaid credentials saved");
+                                notify.success("Plaid credentials saved");
                             },
                         })
                     }
@@ -69,7 +57,7 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
         mutations.clear.mutate(undefined, {
             onSuccess: () => {
                 setConfirmingRemoval(false);
-                onNotice("Plaid credentials removed");
+                notify.success("Plaid credentials removed");
             },
         });
     }
@@ -121,12 +109,8 @@ export function PlaidSettingsSection({ settings, onNotice }: PlaidSettingsSectio
                     pendingLabel="Removing…"
                     destructive
                     pending={mutations.clear.isPending}
-                    error={errorMessage(mutations.clear.error)}
                     onConfirm={removeKeys}
-                    onCancel={() => {
-                        setConfirmingRemoval(false);
-                        mutations.clear.reset();
-                    }}
+                    onCancel={() => setConfirmingRemoval(false)}
                 >
                     Kauri won&apos;t be able to connect or sync banks until you add them again.
                 </ConfirmDialog>

@@ -8,7 +8,6 @@ import type { PlaidCredentialsInput, PlaidEnvironment } from "../../gen/bindings
 type PlaidCredentialsFormProps = {
     initialEnvironment?: PlaidEnvironment;
     saving: boolean;
-    error?: string;
     onSave: (credentials: PlaidCredentialsInput) => void;
     onCancel?: () => void;
 };
@@ -21,7 +20,6 @@ const environments: { value: PlaidEnvironment; label: string; description: strin
 export function PlaidCredentialsForm({
     initialEnvironment = "sandbox",
     saving,
-    error,
     onSave,
     onCancel,
 }: PlaidCredentialsFormProps) {
@@ -43,8 +41,6 @@ export function PlaidCredentialsForm({
 
         onSave({ clientId: trimmedClientId, secret: trimmedSecret, environment });
     }
-
-    const message = validationError || error;
 
     return (
         <form onSubmit={submit} className="space-y-5">
@@ -103,7 +99,7 @@ export function PlaidCredentialsForm({
                 </Field>
             </div>
 
-            {message && <Alert>{message}</Alert>}
+            {validationError && <Alert>{validationError}</Alert>}
 
             <div className="flex justify-end gap-2 border-t border-line pt-5">
                 {onCancel && <Button onClick={onCancel}>Cancel</Button>}

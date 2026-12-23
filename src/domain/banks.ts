@@ -4,7 +4,7 @@ import { counted } from "./text";
 
 export function syncNotice(result: BankSyncResult): Notice {
     if (result.banks === 0) {
-        return { message: "Connect a bank on the Accounts page to sync it.", variant: "success" };
+        return { message: "Connect a bank on the Accounts page to sync it.", variant: "info" };
     }
 
     const changes = [

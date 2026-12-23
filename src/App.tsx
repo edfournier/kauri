@@ -3,6 +3,7 @@ import type { LinkProps } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import { ArrowLeftRight, Landmark, PieChart, Settings } from "lucide-react";
 import { Brand } from "./components/ui/Brand";
+import { Toaster } from "./components/ui/Toast";
 
 type NavItem = {
     to: LinkProps["to"];
@@ -73,6 +74,8 @@ function App() {
             <div className="min-w-0 flex-1">
                 <Outlet />
             </div>
+
+            <Toaster />
         </div>
     );
 }

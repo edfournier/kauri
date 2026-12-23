@@ -8,19 +8,15 @@ import { providerLabels } from "../../domain/accounts";
 import { lastSyncedLabel } from "../../domain/banks";
 import type { BankConnection } from "../../gen/bindings";
 import { useBankMutations } from "../../hooks/use-banks";
+import { notify } from "../../hooks/use-notices";
 
 type BankGroupProps = {
     connection: BankConnection;
     children: ReactNode;
     onManage: () => void;
-    onNotice: (message: string) => void;
 };
 
-function errorMessage(error: unknown) {
-    return error instanceof Error ? error.message : undefined;
-}
-
-export function BankGroup({ connection, children, onManage, onNotice }: BankGroupProps) {
+export function BankGroup({ connection, children, onManage }: BankGroupProps) {
     const name = connection.institutionName ?? "Bank";
     const needsSignIn = connection.status === "reconnect_required";
 
@@ -53,7 +49,7 @@ export function BankGroup({ connection, children, onManage, onNotice }: BankGrou
                     <Button variant="ghost" size="sm" icon={Settings2} onClick={onManage}>
                         Manage
                     </Button>
-                    <DisconnectBank connection={connection} onNotice={onNotice} />
+                    <DisconnectBank connection={connection} />
                 </div>
             </header>
             {children}
@@ -61,7 +57,7 @@ export function BankGroup({ connection, children, onManage, onNotice }: BankGrou
     );
 }
 
-function DisconnectBank({ connection, onNotice }: Pick<BankGroupProps, "connection" | "onNotice">) {
+function DisconnectBank({ connection }: Pick<BankGroupProps, "connection">) {
     const [confirming, setConfirming] = useState(false);
 
     const { disconnect } = useBankMutations();
@@ -71,7 +67,7 @@ function DisconnectBank({ connection, onNotice }: Pick<BankGroupProps, "connecti
         disconnect.mutate(connection.id, {
             onSuccess: (result) => {
                 setConfirming(false);
-                onNotice(
+                notify.success(
                     result.removedFromProvider
                         ? `Disconnected ${name}`
                         : `Disconnected ${name}. ${providerLabels[connection.provider.kind]} may still list it in your dashboard.`,
@@ -93,12 +89,8 @@ function DisconnectBank({ connection, onNotice }: Pick<BankGroupProps, "connecti
                     pendingLabel="Disconnecting…"
                     destructive
                     pending={disconnect.isPending}
-                    error={errorMessage(disconnect.error)}
                     onConfirm={confirmDisconnect}
-                    onCancel={() => {
-                        setConfirming(false);
-                        disconnect.reset();
-                    }}
+                    onCancel={() => setConfirming(false)}
                 >
                     Kauri will stop importing from this bank. Its accounts and their transactions stay in Kauri as
                     unlinked accounts.

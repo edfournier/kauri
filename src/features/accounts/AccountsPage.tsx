@@ -1,19 +1,18 @@
 import { useState } from "react";
 import { Landmark, PenLine, Plus } from "lucide-react";
-import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { LoadError } from "../../components/ui/LoadError";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
-import { Toast } from "../../components/ui/Toast";
-import type { Notice } from "../../domain/notices";
 import { counted } from "../../domain/text";
-import { syncNotice } from "../../domain/banks";
 import type { Account, AccountDetails, BankAccountChanges, BankConnection } from "../../gen/bindings";
 import { useAccountMutations, useAccounts } from "../../hooks/use-accounts";
+import { failedLoad } from "../../hooks/failed-load";
 import { useBankConnections, useBankMutations } from "../../hooks/use-banks";
+import { notify } from "../../hooks/use-notices";
 import { usePlaidSettings } from "../../hooks/use-plaid";
 import { AccountDialog } from "./AccountDialog";
 import { AccountList } from "./AccountList";
@@ -25,10 +24,6 @@ import { useConnectBank } from "../../hooks/use-connect-bank";
 type Editing = { mode: "add" } | { mode: "edit"; account: Account };
 
 type Picking = { connection: BankConnection; afterConnect: boolean };
-
-function errorMessage(error: unknown) {
-    return error instanceof Error ? error.message : undefined;
-}
 
 function bankName(connection: BankConnection) {
     return connection.institutionName ?? "your bank";
@@ -45,8 +40,6 @@ export function AccountsPage() {
     const [editing, setEditing] = useState<Editing>();
     const [picking, setPicking] = useState<Picking>();
     const [deleting, setDeleting] = useState<Account>();
-    const [toast, setToast] = useState<Notice>();
-    const notify = (message: string) => setToast({ message });
 
     const connectBank = useConnectBank((connection) => setPicking({ connection, afterConnect: true }));
 
@@ -65,16 +58,10 @@ export function AccountsPage() {
         setEditing({ mode: "edit", account });
     }
 
-    function closeDialog() {
-        setEditing(undefined);
-        mutations.create.reset();
-        mutations.update.reset();
-    }
-
     function save(details: AccountDetails) {
         const onSuccess = () => {
-            closeDialog();
-            notify(editing?.mode === "edit" ? "Account saved" : "Account added");
+            setEditing(undefined);
+            notify.success(editing?.mode === "edit" ? "Account saved" : "Account added");
         };
 
         if (editing?.mode === "edit") {
@@ -84,16 +71,11 @@ export function AccountsPage() {
         }
     }
 
-    function closePicker() {
-        setPicking(undefined);
-        updateAccounts.reset();
-    }
-
     function skipPicking() {
         if (picking?.afterConnect) {
-            notify(`Connected ${bankName(picking.connection)}`);
+            notify.success(`Connected ${bankName(picking.connection)}`);
         }
-        closePicker();
+        setPicking(undefined);
     }
 
     function saveBankAccounts(changes: BankAccountChanges) {
@@ -106,21 +88,14 @@ export function AccountsPage() {
             {
                 onSuccess: (added) => {
                     const count = counted(added.length, "account", "accounts");
-                    notify(
+                    notify.success(
                         afterConnect
                             ? `Added ${count} from ${bankName(connection)}`
                             : `Saved accounts from ${bankName(connection)}`,
                     );
-                    closePicker();
+                    setPicking(undefined);
                     if (added.length > 0) {
-                        sync.mutate(undefined, {
-                            onSuccess: (result) => setToast(syncNotice(result)),
-                            onError: (error) =>
-                                setToast({
-                                    message: `Couldn't sync: ${errorMessage(error) ?? "something went wrong"}`,
-                                    variant: "error",
-                                }),
-                        });
+                        sync.mutate();
                     }
                 },
             },
@@ -134,7 +109,7 @@ export function AccountsPage() {
         mutations.remove.mutate(deleting.id, {
             onSuccess: () => {
                 setDeleting(undefined);
-                notify("Account deleted");
+                notify.success("Account deleted");
             },
         });
     }
@@ -143,7 +118,7 @@ export function AccountsPage() {
     const allAccounts = accounts.data ?? [];
     const bankIds = new Set(banks.map((connection) => connection.id));
     const manualAccounts = allAccounts.filter((account) => !account.link || !bankIds.has(account.link.connectionId));
-    const loadError = accounts.error ?? connections.error;
+    const loadFailure = failedLoad(accounts, connections);
 
     return (
         <Page
@@ -155,11 +130,9 @@ export function AccountsPage() {
                 </Button>
             }
         >
-            {(loadError || connectBank.error) && (
-                <Alert className="mb-4">{errorMessage(loadError) ?? connectBank.error}</Alert>
-            )}
-
-            {accounts.isPending || connections.isPending ? (
+            {loadFailure ? (
+                <LoadError title="Couldn't load your accounts" failure={loadFailure} />
+            ) : accounts.isPending || connections.isPending ? (
                 <Card aria-label="Loading accounts" className="space-y-5 p-5">
                     {[0, 1, 2].map((row) => (
                         <div key={row} className="flex items-center gap-3">
@@ -194,7 +167,6 @@ export function AccountsPage() {
                                 key={connection.id}
                                 connection={connection}
                                 onManage={() => setPicking({ connection, afterConnect: false })}
-                                onNotice={notify}
                             >
                                 {bankAccounts.length ? (
                                     <AccountList accounts={bankAccounts} onEdit={editAccount} />
@@ -242,8 +214,7 @@ export function AccountsPage() {
                 <AccountDialog
                     account={editing.mode === "edit" ? editing.account : undefined}
                     saving={saveMutation.isPending}
-                    error={errorMessage(saveMutation.error)}
-                    onClose={closeDialog}
+                    onClose={() => setEditing(undefined)}
                     onSave={save}
                 />
             )}
@@ -254,7 +225,6 @@ export function AccountsPage() {
                     accounts={allAccounts}
                     afterConnect={picking.afterConnect}
                     saving={updateAccounts.isPending}
-                    error={errorMessage(updateAccounts.error)}
                     onSkip={skipPicking}
                     onSave={saveBankAccounts}
                 />
@@ -267,19 +237,13 @@ export function AccountsPage() {
                     pendingLabel="Deleting…"
                     destructive
                     pending={mutations.remove.isPending}
-                    error={errorMessage(mutations.remove.error)}
                     onConfirm={confirmDelete}
-                    onCancel={() => {
-                        setDeleting(undefined);
-                        mutations.remove.reset();
-                    }}
+                    onCancel={() => setDeleting(undefined)}
                 >
                     This also deletes all of its transactions
                     {deleting.link ? ", and Kauri stops importing it from your bank" : ""}. This can't be undone.
                 </ConfirmDialog>
             )}
-
-            {toast && <Toast {...toast} onClose={() => setToast(undefined)} />}
         </Page>
     );
 }
