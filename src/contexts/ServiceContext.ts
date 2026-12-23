@@ -11,12 +11,12 @@ import type {
     FinanceTransaction,
     MonthlyPlan,
     NewBudgetCategory,
-    NewTransaction,
     PlaidLinkSuccess,
     PlaidLinkToken,
     Setting,
     SettingChange,
     TransactionClassification,
+    TransactionDetails,
 } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
 
@@ -37,7 +37,9 @@ export interface AccountService {
 
 export interface TransactionService {
     listTransactions(filters: TransactionFilters): Promise<FinanceTransaction[]>;
-    createTransaction(transaction: NewTransaction): Promise<FinanceTransaction>;
+    createTransaction(transaction: TransactionDetails): Promise<FinanceTransaction>;
+    updateTransaction(transactionId: string, details: TransactionDetails): Promise<FinanceTransaction>;
+    deleteTransaction(transactionId: string): Promise<void>;
     classifyTransaction(transactionId: string, classification: TransactionClassification): Promise<FinanceTransaction>;
     listTransferCandidates(transactionId: string): Promise<FinanceTransaction[]>;
     linkTransfer(transactionId: string, counterpartId: string): Promise<FinanceTransaction>;

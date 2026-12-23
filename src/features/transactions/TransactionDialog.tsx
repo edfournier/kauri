@@ -3,11 +3,12 @@ import type { SyntheticEvent } from "react";
 import type {
     Account,
     BudgetCategory,
-    NewTransaction,
+    FinanceTransaction,
     TransactionClassification,
+    TransactionDetails,
     TransactionDirection,
 } from "../../gen/bindings";
-import { categoryGroupsFor, today } from "../../domain/transactions";
+import { categoryGroupsFor, classificationOf, directionOf, today } from "../../domain/transactions";
 import { Field } from "../../components/ui/Field";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { CalendarPicker } from "../../components/ui/CalendarPicker";
@@ -38,6 +39,17 @@ function classificationFor(option: string): TransactionClassification {
         : { kind: "uncategorized" };
 }
 
+function optionFor(classification: TransactionClassification) {
+    switch (classification.kind) {
+        case "transfer":
+            return transferOption;
+        case "category":
+            return categoryOption(classification.categoryId);
+        case "uncategorized":
+            return uncategorizedOption;
+    }
+}
+
 function suggestedCategory(direction: TransactionDirection, categories: BudgetCategory[]) {
     const categoryId = categoryGroupsFor(direction, categories)[0]?.categories[0]?.id;
     return categoryId ? categoryOption(categoryId) : uncategorizedOption;
@@ -46,17 +58,32 @@ function suggestedCategory(direction: TransactionDirection, categories: BudgetCa
 type TransactionDialogProps = {
     accounts: Account[];
     categories: BudgetCategory[];
+    transaction?: FinanceTransaction;
+    saving?: boolean;
     onClose: () => void;
-    onSave: (transaction: NewTransaction) => void;
+    onSave: (details: TransactionDetails) => void;
 };
 
-export function TransactionDialog({ accounts, categories, onClose, onSave }: TransactionDialogProps) {
-    const [direction, setDirection] = useState<TransactionDirection>("out");
-    const [description, setDescription] = useState("");
-    const [date, setDate] = useState(today);
-    const [amount, setAmount] = useState("");
-    const [chosenAccountId, setAccountId] = useState("");
-    const [categoryChoice, setCategoryChoice] = useState(() => suggestedCategory("out", categories));
+export function TransactionDialog({
+    accounts,
+    categories,
+    transaction,
+    saving = false,
+    onClose,
+    onSave,
+}: TransactionDialogProps) {
+    const [direction, setDirection] = useState<TransactionDirection>(() =>
+        transaction ? directionOf(transaction.amountCents) : "out",
+    );
+    const [description, setDescription] = useState(transaction?.description ?? "");
+    const [date, setDate] = useState(() => transaction?.date ?? today());
+    const [amount, setAmount] = useState(() =>
+        transaction ? (Math.abs(transaction.amountCents) / 100).toFixed(2) : "",
+    );
+    const [chosenAccountId, setAccountId] = useState(transaction?.accountId ?? "");
+    const [categoryChoice, setCategoryChoice] = useState(() =>
+        transaction ? optionFor(classificationOf(transaction)) : suggestedCategory("out", categories),
+    );
     const [error, setError] = useState("");
 
     const accountId = accounts.some((account) => account.id === chosenAccountId)
@@ -96,20 +123,23 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
             setError("Choose an account.");
             return;
         }
+        const trimmed = description.trim();
+        const merchantFollowsDescription = !transaction || transaction.merchant === transaction.description;
         onSave({
             date,
-            description: description.trim(),
-            merchant: description.trim(),
+            description: trimmed,
+            merchant: merchantFollowsDescription ? trimmed : transaction.merchant,
             amountCents: direction === "in" ? cents : -cents,
-            status: "posted",
+            status: transaction?.status ?? "posted",
             classification: classificationFor(categoryChoice),
+            categoryHint: transaction?.categoryHint,
             accountId,
         });
     }
 
     return (
         <Modal
-            title="Add a transaction"
+            title={transaction ? "Edit transaction" : "Add a transaction"}
             description="For a refund, choose Money in and the expense category it came back to. For money moved between your own accounts, choose Transfer."
             onClose={onClose}
         >
@@ -185,9 +215,11 @@ export function TransactionDialog({ accounts, categories, onClose, onSave }: Tra
                 </Field>
                 {error && <Alert>{error}</Alert>}
                 <ModalFooter>
-                    <Button onClick={onClose}>Cancel</Button>
-                    <Button type="submit" variant="primary" disabled={!accounts.length}>
-                        Save transaction
+                    <Button onClick={onClose} disabled={saving}>
+                        Cancel
+                    </Button>
+                    <Button type="submit" variant="primary" disabled={!accounts.length || saving}>
+                        {saving ? "Saving…" : "Save transaction"}
                     </Button>
                 </ModalFooter>
             </form>

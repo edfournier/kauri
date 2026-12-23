@@ -15,8 +15,8 @@ pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan
 pub use plaid::{PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken};
 pub use settings::{Setting, SettingChange, SettingId, SettingState};
 pub use transactions::{
-    CategoryChoice, FinanceTransaction, NewTransaction, TransactionClassification, TransactionDirection,
-    TransactionQuery, TransactionSource, TransactionStatus, TransferCounterpart,
+    CategoryChoice, CategoryFilter, FinanceTransaction, TransactionClassification, TransactionDetails,
+    TransactionDirection, TransactionQuery, TransactionSource, TransactionStatus, TransferCounterpart,
 };
 
 pub const MAX_SAFE_CENTS: i64 = 9_007_199_254_740_991;

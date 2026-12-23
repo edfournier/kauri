@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FinanceTransaction, NewTransaction, TransactionClassification } from "../gen/bindings";
+import type { FinanceTransaction, TransactionClassification, TransactionDetails } from "../gen/bindings";
 import type { TransactionFilters } from "../domain/transactions";
 import { withClassification } from "../domain/transactions";
 import { useServices } from "./use-services";
@@ -34,7 +34,18 @@ export function useTransactionMutations() {
     const refreshTransactions = () => queryClient.invalidateQueries({ queryKey: transactionKeys.all });
 
     const create = useMutation({
-        mutationFn: (transaction: NewTransaction) => service.createTransaction(transaction),
+        mutationFn: (transaction: TransactionDetails) => service.createTransaction(transaction),
+        onSuccess: refreshTransactions,
+    });
+
+    const update = useMutation({
+        mutationFn: ({ transactionId, details }: { transactionId: string; details: TransactionDetails }) =>
+            service.updateTransaction(transactionId, details),
+        onSuccess: refreshTransactions,
+    });
+
+    const remove = useMutation({
+        mutationFn: (transactionId: string) => service.deleteTransaction(transactionId),
         onSuccess: refreshTransactions,
     });
 
@@ -88,5 +99,5 @@ export function useTransactionMutations() {
         onSuccess: refreshTransactions,
     });
 
-    return { create, classify, linkTransfer, unlinkTransfer };
+    return { create, update, remove, classify, linkTransfer, unlinkTransfer };
 }

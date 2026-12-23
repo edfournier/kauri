@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { currentMonth } from "../../domain/transactions";
-import type { TransactionDirection, TransactionSource } from "../../gen/bindings";
+import type { CategoryFilter, TransactionDirection, TransactionSource } from "../../gen/bindings";
 
 type DirectionFilter = TransactionDirection | "all";
 type SourceFilter = TransactionSource | "all";
@@ -10,12 +10,12 @@ type TransactionFiltersState = {
     query: string;
     direction: DirectionFilter;
     source: SourceFilter;
-    categoryId: string;
+    category: CategoryFilter | null;
     setMonth: (month: string) => void;
     setQuery: (query: string) => void;
     setDirection: (direction: DirectionFilter) => void;
     setSource: (source: SourceFilter) => void;
-    setCategoryId: (categoryId: string) => void;
+    setCategory: (category: CategoryFilter | null) => void;
 };
 
 export const useTransactionStore = create<TransactionFiltersState>((set) => ({
@@ -23,11 +23,11 @@ export const useTransactionStore = create<TransactionFiltersState>((set) => ({
     query: "",
     direction: "all",
     source: "all",
-    categoryId: "all",
+    category: null,
 
     setMonth: (month) => set({ month }),
     setQuery: (query) => set({ query }),
     setDirection: (direction) => set({ direction }),
     setSource: (source) => set({ source }),
-    setCategoryId: (categoryId) => set({ categoryId }),
+    setCategory: (category) => set({ category }),
 }));

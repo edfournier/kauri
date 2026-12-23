@@ -322,6 +322,7 @@ mod tests {
         AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
         NewAccountFromBank, PlaidEnvironment, PlaidLinkSuccess, SettingId, TransactionSource, TransactionStatus,
     };
+    use crate::models::{TransactionClassification, TransactionDetails};
     use crate::providers::plaid::fake::{
         api_error, clear, keyring, no_plaid_keys, plaid_keys, plaid_settings, plaid_transaction, sync_page,
         FakePlaidApi,
@@ -331,6 +332,7 @@ mod tests {
     use crate::secrets::{KeyringSecretStore, SecretStore};
     use crate::service::dates::days_after;
     use crate::service::SettingsService;
+    use crate::service::TransactionService;
     use crate::settings::SettingStorage;
     use crate::store::{AccountStore, SqliteStore, TransactionStore};
 
@@ -570,6 +572,7 @@ mod tests {
             source: TransactionSource::Manual,
             transfer: false,
             transfer_counterpart: None,
+            bank_linked: false,
         };
         store.insert_transaction(&transaction).await.unwrap();
 
@@ -981,6 +984,7 @@ mod tests {
             source: TransactionSource::Manual,
             transfer: false,
             transfer_counterpart: None,
+            bank_linked: false,
         }
     }
 
@@ -1244,6 +1248,159 @@ mod tests {
 
         assert!(result.failures[0].message.contains("Plaid Sandbox credentials"));
         assert!(api.sync_cursors("access-sandbox-1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn imported_transactions_can_be_categorized_but_not_edited_or_deleted() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            _,
+            account_id,
+        ) = synced_checking().await;
+        api.queue_sync(
+            "access-sandbox-1",
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &recent_date(), 450)],
+                &[],
+                "cursor-1",
+                false,
+            )),
+        );
+        service.sync_banks().await.unwrap();
+        let transactions = TransactionService::new(store.clone(), store.clone(), store.clone());
+        let imported = account_transactions(&store, &account_id).await.remove(0);
+        assert!(imported.bank_linked);
+
+        let details = TransactionDetails {
+            date: imported.date.clone(),
+            description: "Renamed".into(),
+            merchant: None,
+            amount_cents: imported.amount_cents,
+            status: imported.status,
+            classification: TransactionClassification::Uncategorized,
+            category_hint: None,
+            account_id: account_id.clone(),
+        };
+        let edit = transactions.update_transaction(&imported.id, details).await;
+        let delete = transactions.delete_transaction(&imported.id).await;
+        let marked = transactions
+            .classify_transaction(&imported.id, &TransactionClassification::Transfer)
+            .await;
+
+        assert!(edit
+            .unwrap_err()
+            .message
+            .contains("Your bank provides this transaction"));
+        assert!(delete
+            .unwrap_err()
+            .message
+            .contains("Your bank provides this transaction"));
+        assert!(marked.unwrap().transfer);
+        assert!(!store.delete_transaction(&imported.id).await.unwrap());
+        assert_eq!(
+            store.find_transaction(&imported.id).await.unwrap().unwrap().description,
+            imported.description
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unlinked_accounts_imported_transactions_can_be_edited_and_deleted() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            connection,
+            account_id,
+        ) = synced_checking().await;
+        let date = recent_date();
+        api.queue_sync(
+            "access-sandbox-1",
+            Ok(sync_page(
+                vec![
+                    plaid_transaction("t1", "checking", &date, 450),
+                    plaid_transaction("t2", "checking", &date, 900),
+                ],
+                &[],
+                "cursor-1",
+                false,
+            )),
+        );
+        service.sync_banks().await.unwrap();
+        service
+            .unlink_accounts(&connection.id, &[&connection.accounts[0].id])
+            .await
+            .unwrap();
+        let transactions = TransactionService::new(store.clone(), store.clone(), store.clone());
+        let mut imported = account_transactions(&store, &account_id).await;
+        imported.sort_by_key(|transaction| transaction.amount_cents);
+        let (first, second) = (imported.remove(0), imported.remove(0));
+        assert!(!first.bank_linked);
+
+        let details = TransactionDetails {
+            date: first.date.clone(),
+            description: "Renamed".into(),
+            merchant: None,
+            amount_cents: first.amount_cents,
+            status: first.status,
+            classification: TransactionClassification::Uncategorized,
+            category_hint: None,
+            account_id: account_id.clone(),
+        };
+        let edited = transactions.update_transaction(&first.id, details).await.unwrap();
+        transactions.delete_transaction(&second.id).await.unwrap();
+
+        assert_eq!(edited.description, "Renamed");
+        assert!(!edited.bank_linked);
+        assert!(store.find_transaction(&second.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn moving_an_unlinked_transaction_into_the_account_its_bank_now_feeds_drops_its_bank_link() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            connection,
+            old_account_id,
+        ) = synced_checking().await;
+        api.queue_sync(
+            "access-sandbox-1",
+            Ok(sync_page(
+                vec![plaid_transaction("t1", "checking", &recent_date(), 450)],
+                &[],
+                "cursor-1",
+                false,
+            )),
+        );
+        service.sync_banks().await.unwrap();
+        service
+            .unlink_accounts(&connection.id, &[&connection.accounts[0].id])
+            .await
+            .unwrap();
+        let added = service
+            .add_accounts(&connection.id, &[new_account(&connection.accounts[0])])
+            .await
+            .unwrap();
+        let transactions = TransactionService::new(store.clone(), store.clone(), store.clone());
+        let old = account_transactions(&store, &old_account_id).await.remove(0);
+
+        let details = TransactionDetails {
+            date: old.date.clone(),
+            description: old.description.clone(),
+            merchant: old.merchant.clone(),
+            amount_cents: old.amount_cents,
+            status: old.status,
+            classification: TransactionClassification::Uncategorized,
+            category_hint: None,
+            account_id: added[0].id.clone(),
+        };
+        let moved = transactions.update_transaction(&old.id, details).await.unwrap();
+
+        assert_eq!(moved.account_id, added[0].id);
+        assert!(!moved.bank_linked);
+        transactions.delete_transaction(&old.id).await.unwrap();
     }
 
     #[tokio::test]

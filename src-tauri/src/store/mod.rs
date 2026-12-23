@@ -131,6 +131,8 @@ pub trait TransactionStore: Send + Sync {
         -> AppResult<Vec<FinanceTransaction>>;
     async fn link_transfer(&self, id: &str, counterpart_id: &str) -> AppResult<bool>;
     async fn unlink_transfer(&self, id: &str) -> AppResult<bool>;
+    async fn update_transaction(&self, transaction: &FinanceTransaction, keep_link: bool) -> AppResult<bool>;
+    async fn delete_transaction(&self, id: &str) -> AppResult<bool>;
 }
 
 pub struct SettingWrite<'a> {

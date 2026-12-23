@@ -27,7 +27,7 @@ export function BudgetPage() {
     const categories = useCategories();
     const monthlyPlan = useMonthlyPlan(month);
     const latestPlannedMonth = useLatestPlannedMonth(month);
-    const transactions = useTransactions({ month, query: "", direction: "all", source: "all", categoryId: "all" });
+    const transactions = useTransactions({ month, query: "", direction: "all", source: "all", category: null });
     const budgetMutations = useBudgetMutations();
     const categoryMutations = useCategoryMutations();
 

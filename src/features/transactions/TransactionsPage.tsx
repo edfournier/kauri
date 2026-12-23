@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus, RefreshCw, Search } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { FilterDropdown } from "../../components/ui/FilterDropdown";
 import { FilterPanel } from "../../components/ui/FilterPanel";
 import { LoadError } from "../../components/ui/LoadError";
@@ -8,7 +9,8 @@ import { MonthSwitcher } from "../../components/ui/MonthSwitcher";
 import { Page } from "../../components/ui/Page";
 import { counted } from "../../domain/text";
 import type { TransactionFilters } from "../../domain/transactions";
-import type { FinanceTransaction, NewTransaction } from "../../gen/bindings";
+import { categoryFilterFrom, categoryFilterOption, categoryFilterOptions } from "../../domain/transactions";
+import type { FinanceTransaction, TransactionDetails } from "../../gen/bindings";
 import { failedLoad } from "../../hooks/failed-load";
 import { useAccounts } from "../../hooks/use-accounts";
 import { useBankMutations } from "../../hooks/use-banks";
@@ -38,15 +40,17 @@ export function TransactionsPage() {
     const query = useTransactionStore((state) => state.query);
     const direction = useTransactionStore((state) => state.direction);
     const source = useTransactionStore((state) => state.source);
-    const categoryId = useTransactionStore((state) => state.categoryId);
+    const category = useTransactionStore((state) => state.category);
 
     const setMonth = useTransactionStore((state) => state.setMonth);
     const setQuery = useTransactionStore((state) => state.setQuery);
     const setDirection = useTransactionStore((state) => state.setDirection);
     const setSource = useTransactionStore((state) => state.setSource);
-    const setCategoryId = useTransactionStore((state) => state.setCategoryId);
+    const setCategory = useTransactionStore((state) => state.setCategory);
 
     const [dialogOpen, setDialogOpen] = useState(false);
+    const [editing, setEditing] = useState<FinanceTransaction>();
+    const [deleting, setDeleting] = useState<FinanceTransaction>();
     const [linking, setLinking] = useState<FinanceTransaction>();
 
     const filters: TransactionFilters = {
@@ -54,7 +58,7 @@ export function TransactionsPage() {
         query,
         direction,
         source,
-        categoryId,
+        category,
     };
 
     const transactions = useTransactions(filters);
@@ -68,11 +72,32 @@ export function TransactionsPage() {
     const mutations = useTransactionMutations();
     const { sync } = useBankMutations();
 
-    function addTransaction(transaction: NewTransaction) {
+    function addTransaction(transaction: TransactionDetails) {
         mutations.create.mutate(transaction, {
             onSuccess: () => {
                 setDialogOpen(false);
                 notify.success("Transaction added");
+            },
+        });
+    }
+
+    function updateTransaction(transactionId: string, details: TransactionDetails) {
+        mutations.update.mutate(
+            { transactionId, details },
+            {
+                onSuccess: () => {
+                    setEditing(undefined);
+                    notify.success("Transaction saved");
+                },
+            },
+        );
+    }
+
+    function deleteTransaction(transactionId: string) {
+        mutations.remove.mutate(transactionId, {
+            onSuccess: () => {
+                setDeleting(undefined);
+                notify.success("Transaction deleted");
             },
         });
     }
@@ -155,18 +180,12 @@ export function TransactionsPage() {
                     onChange={(value) => setSource(value as TransactionFilters["source"])}
                 />
                 <FilterDropdown
-                    value={categoryId}
-                    options={[
-                        { value: "all", label: "All categories" },
-                        ...categories.map((category) => ({
-                            value: category.id,
-                            label: category.kind === "income" ? `${category.name} (income)` : category.name,
-                        })),
-                    ]}
+                    value={categoryFilterOption(category)}
+                    options={categoryFilterOptions(categories)}
                     ariaLabel="Filter transactions by category"
                     className="w-44"
                     noTopMargin
-                    onChange={setCategoryId}
+                    onChange={(value) => setCategory(categoryFilterFrom(value))}
                 />
             </FilterPanel>
 
@@ -191,6 +210,8 @@ export function TransactionsPage() {
                     }
                     onLinkTransfer={setLinking}
                     onUnlinkTransfer={unlinkTransfer}
+                    onEdit={setEditing}
+                    onDelete={setDeleting}
                 />
             )}
             {!loadFailure && (
@@ -204,8 +225,34 @@ export function TransactionsPage() {
                     accounts={accounts}
                     categories={categories}
                     onClose={() => setDialogOpen(false)}
+                    saving={mutations.create.isPending}
                     onSave={addTransaction}
                 />
+            )}
+            {editing && (
+                <TransactionDialog
+                    accounts={accounts}
+                    categories={categories}
+                    transaction={editing}
+                    saving={mutations.update.isPending}
+                    onClose={() => setEditing(undefined)}
+                    onSave={(details) => updateTransaction(editing.id, details)}
+                />
+            )}
+            {deleting && (
+                <ConfirmDialog
+                    title="Delete this transaction?"
+                    confirmLabel="Delete transaction"
+                    pendingLabel="Deleting…"
+                    pending={mutations.remove.isPending}
+                    destructive
+                    onConfirm={() => deleteTransaction(deleting.id)}
+                    onCancel={() => setDeleting(undefined)}
+                >
+                    {deleting.transferCounterpart
+                        ? `${deleting.description} will be deleted. Its other side stays as a one sided transfer.`
+                        : `${deleting.description} will be deleted.`}
+                </ConfirmDialog>
             )}
             {linking && (
                 <TransferLinkDialog

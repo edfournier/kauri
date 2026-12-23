@@ -1,8 +1,9 @@
-import { ReceiptText } from "lucide-react";
+import { Pencil, ReceiptText, Trash2 } from "lucide-react";
 import type { Account, BudgetCategory, FinanceTransaction, TransactionClassification } from "../../gen/bindings";
 import { Badge } from "../../components/ui/Badge";
 import { Card } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { IconButton } from "../../components/ui/IconButton";
 import { Money } from "../../components/ui/Money";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { accountName } from "../../domain/accounts";
@@ -19,9 +20,11 @@ type TransactionTableProps = {
     onClassify: (transactionId: string, classification: TransactionClassification) => void;
     onLinkTransfer: (transaction: FinanceTransaction) => void;
     onUnlinkTransfer: (transactionId: string) => void;
+    onEdit: (transaction: FinanceTransaction) => void;
+    onDelete: (transaction: FinanceTransaction) => void;
 };
 
-const rowColumns = "md:grid-cols-[minmax(0,1fr)_22rem_9rem]";
+const rowColumns = "md:grid-cols-[minmax(0,1fr)_22rem_9rem_4rem]";
 
 function amountTone(transaction: FinanceTransaction) {
     if (transaction.transfer) {
@@ -38,6 +41,8 @@ export function TransactionTable({
     onClassify,
     onLinkTransfer,
     onUnlinkTransfer,
+    onEdit,
+    onDelete,
 }: TransactionTableProps) {
     if (!transactions.length) {
         return (
@@ -60,7 +65,7 @@ export function TransactionTable({
                                 return (
                                     <li
                                         key={transaction.id}
-                                        className={`grid grid-cols-1 items-center gap-3 px-5 py-3 transition-colors hover:bg-tint/2 md:gap-6 ${rowColumns} ${saving ? "opacity-70" : ""}`}
+                                        className={`group grid grid-cols-1 items-center gap-3 px-5 py-3 transition-colors hover:bg-tint/2 md:gap-6 ${rowColumns} ${saving ? "opacity-70" : ""}`}
                                     >
                                         <TransactionIdentity
                                             transaction={transaction}
@@ -102,6 +107,26 @@ export function TransactionTable({
                                             {transaction.status === "pending" && <Badge tone="warning">Pending</Badge>}
                                             <Money cents={transaction.amountCents} signed />
                                         </div>
+
+                                        <div className="flex gap-0.5 pl-13 opacity-60 transition group-focus-within:opacity-100 group-hover:opacity-100 md:justify-end md:pl-0">
+                                            {!transaction.bankLinked && (
+                                                <>
+                                                    <IconButton
+                                                        icon={Pencil}
+                                                        label={`Edit ${transaction.description}`}
+                                                        disabled={saving}
+                                                        onClick={() => onEdit(transaction)}
+                                                    />
+                                                    <IconButton
+                                                        icon={Trash2}
+                                                        label={`Delete ${transaction.description}`}
+                                                        tone="danger"
+                                                        disabled={saving}
+                                                        onClick={() => onDelete(transaction)}
+                                                    />
+                                                </>
+                                            )}
+                                        </div>
                                     </li>
                                 );
                             })}
@@ -135,6 +160,7 @@ export function TransactionTableSkeleton() {
                                     </div>
                                     <Skeleton className="hidden h-8 w-40 rounded-full md:block" />
                                     <Skeleton className="ml-auto hidden h-4 w-20 md:block" />
+                                    <span />
                                 </li>
                             ))}
                         </ul>

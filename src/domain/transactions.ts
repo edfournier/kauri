@@ -1,5 +1,6 @@
 import type {
     BudgetCategory,
+    CategoryFilter,
     CategoryKind,
     FinanceTransaction,
     TransactionClassification,
@@ -12,8 +13,63 @@ export type TransactionFilters = {
     query: string;
     direction: TransactionDirection | "all";
     source: TransactionSource | "all";
-    categoryId: string;
+    category: CategoryFilter | null;
 };
+
+const allCategoriesOption = "all";
+const uncategorizedOption = "uncategorized";
+const transfersOption = "transfers";
+const categoryOptionPrefix = "category:";
+
+export function categoryFilterOptions(categories: BudgetCategory[]) {
+    return [
+        { value: allCategoriesOption, label: "All categories" },
+        { value: uncategorizedOption, label: "Uncategorized" },
+        { value: transfersOption, label: "Transfers" },
+        ...categories.map((category) => ({
+            value: `${categoryOptionPrefix}${category.id}`,
+            label: category.kind === "income" ? `${category.name} (income)` : category.name,
+        })),
+    ];
+}
+
+export function categoryFilterOption(filter: CategoryFilter | null): string {
+    switch (filter?.kind) {
+        case undefined:
+            return allCategoriesOption;
+        case "uncategorized":
+            return uncategorizedOption;
+        case "transfers":
+            return transfersOption;
+        case "category":
+            return `${categoryOptionPrefix}${filter.categoryId}`;
+    }
+}
+
+export function categoryFilterFrom(option: string): CategoryFilter | null {
+    if (option === uncategorizedOption) {
+        return { kind: "uncategorized" };
+    }
+    if (option === transfersOption) {
+        return { kind: "transfers" };
+    }
+    return option.startsWith(categoryOptionPrefix)
+        ? { kind: "category", categoryId: option.slice(categoryOptionPrefix.length) }
+        : null;
+}
+
+export function matchesCategoryFilter(transaction: FinanceTransaction, filter: CategoryFilter | null) {
+    switch (filter?.kind) {
+        case undefined:
+            return true;
+        case "uncategorized":
+            return !transaction.categoryId && !transaction.transfer;
+        case "transfers":
+            return transaction.transfer;
+        case "category":
+            return transaction.categoryId === filter.categoryId;
+    }
+}
 
 export function directionOf(amountCents: number): TransactionDirection {
     return amountCents > 0 ? "in" : "out";
