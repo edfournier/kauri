@@ -1,4 +1,4 @@
-use crate::{AppResult, FinanceTransaction, NewTransaction, TransactionClassification, TransactionQuery};
+use crate::{AppResult, FinanceTransaction, TransactionClassification, TransactionDetails, TransactionQuery};
 use tauri::State;
 
 use crate::TransactionService;
@@ -16,9 +16,25 @@ pub async fn list_transactions(
 #[specta::specta]
 pub async fn create_transaction(
     service: State<'_, TransactionService>,
-    transaction: NewTransaction,
+    transaction: TransactionDetails,
 ) -> AppResult<FinanceTransaction> {
     service.create_transaction(transaction).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_transaction(
+    service: State<'_, TransactionService>,
+    transaction_id: String,
+    details: TransactionDetails,
+) -> AppResult<FinanceTransaction> {
+    service.update_transaction(&transaction_id, details).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_transaction(service: State<'_, TransactionService>, transaction_id: String) -> AppResult<()> {
+    service.delete_transaction(&transaction_id).await
 }
 
 #[tauri::command]

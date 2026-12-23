@@ -1,7 +1,7 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
-import type { FinanceTransaction, NewTransaction, TransactionClassification } from "../../gen/bindings";
+import type { FinanceTransaction, TransactionClassification, TransactionDetails } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
-import { directionOf, withClassification } from "../../domain/transactions";
+import { directionOf, matchesCategoryFilter, withClassification } from "../../domain/transactions";
 import { accounts } from "./accounts";
 import { categories } from "./budget";
 
@@ -12,7 +12,7 @@ function exampleDate(day: number): string {
 
 const transferCandidateLimit = 20;
 
-type Example = Omit<FinanceTransaction, "transfer"> & { transfer?: boolean };
+type Example = Omit<FinanceTransaction, "transfer" | "bankLinked"> & { transfer?: boolean };
 
 function makeExamples(): FinanceTransaction[] {
     const examples: Example[] = [
@@ -166,7 +166,7 @@ function makeExamples(): FinanceTransaction[] {
             source: "demo",
         },
     ];
-    return examples.map((example) => ({ ...example, transfer: example.transfer ?? false }));
+    return examples.map((example) => ({ ...example, transfer: example.transfer ?? false, bankLinked: false }));
 }
 
 function daysApart(first: string, second: string) {
@@ -178,6 +178,24 @@ function assertCategoryExists(categoryId: string) {
         throw new Error("Category not found.");
     }
 }
+
+function checkDetails(details: TransactionDetails) {
+    if (!details.description.trim()) {
+        throw new Error("Enter a description.");
+    }
+    if (!Number.isSafeInteger(details.amountCents) || details.amountCents === 0) {
+        throw new Error("Enter a valid amount.");
+    }
+    if (!accounts.some((account) => account.id === details.accountId)) {
+        throw new Error("Choose an account.");
+    }
+    if (details.classification.kind === "category") {
+        assertCategoryExists(details.classification.categoryId);
+    }
+}
+
+const bankOwned =
+    "Your bank provides this transaction, so it can't be edited or deleted. You can still choose its category.";
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -193,7 +211,7 @@ export class StubTransactionService implements TransactionService {
                     filters.direction === "all" || directionOf(transaction.amountCents) === filters.direction,
             )
             .filter((transaction) => filters.source === "all" || transaction.source === filters.source)
-            .filter((transaction) => filters.categoryId === "all" || transaction.categoryId === filters.categoryId)
+            .filter((transaction) => matchesCategoryFilter(transaction, filters.category))
             .filter((transaction) => {
                 const categoryName = categories.find((category) => category.id === transaction.categoryId)?.name ?? "";
                 const accountName = accounts.find((account) => account.id === transaction.accountId)?.name ?? "";
@@ -214,25 +232,50 @@ export class StubTransactionService implements TransactionService {
             );
     }
 
-    async createTransaction(input: NewTransaction) {
+    async createTransaction(input: TransactionDetails) {
         await pause();
-        if (!Number.isSafeInteger(input.amountCents) || input.amountCents === 0) {
-            throw new Error("Enter a valid amount.");
-        }
-        if (!accounts.some((account) => account.id === input.accountId)) {
-            throw new Error("Choose an account.");
-        }
-        if (input.classification.kind === "category") {
-            assertCategoryExists(input.classification.categoryId);
-        }
+        checkDetails(input);
 
         const { classification, ...details } = input;
         const transaction = withClassification(
-            { ...details, id: crypto.randomUUID(), source: "manual", transfer: false },
+            { ...details, id: crypto.randomUUID(), source: "manual", transfer: false, bankLinked: false },
             classification,
         );
         this.transactions = [transaction, ...this.transactions];
         return transaction;
+    }
+
+    async updateTransaction(transactionId: string, input: TransactionDetails) {
+        await pause();
+        const current = this.find(transactionId);
+        if (current.bankLinked) {
+            throw new Error(bankOwned);
+        }
+        checkDetails(input);
+
+        const { classification, ...details } = input;
+        const updated = withClassification({ ...current, ...details }, classification);
+        const keepLink =
+            updated.transfer && updated.amountCents === current.amountCents && updated.accountId === current.accountId;
+        if (current.transferCounterpart && !keepLink) {
+            this.clearCounterpart(current.transferCounterpart.transactionId);
+            updated.transferCounterpart = undefined;
+        }
+        this.replace(updated);
+        return updated;
+    }
+
+    async deleteTransaction(transactionId: string) {
+        await pause();
+        const transaction = this.find(transactionId);
+        if (transaction.bankLinked) {
+            throw new Error(bankOwned);
+        }
+
+        if (transaction.transferCounterpart) {
+            this.clearCounterpart(transaction.transferCounterpart.transactionId);
+        }
+        this.transactions = this.transactions.filter((candidate) => candidate.id !== transactionId);
     }
 
     async classifyTransaction(transactionId: string, classification: TransactionClassification) {

@@ -697,6 +697,7 @@ mod tests {
                 source: TransactionSource::Manual,
                 transfer: true,
                 transfer_counterpart: None,
+                bank_linked: false,
             })
             .await
             .unwrap();
@@ -990,6 +991,7 @@ mod tests {
                 source: TransactionSource::Manual,
                 transfer: false,
                 transfer_counterpart: None,
+                bank_linked: false,
             })
             .await
             .unwrap();
@@ -1309,6 +1311,7 @@ mod tests {
                 source: TransactionSource::Plaid,
                 transfer: false,
                 transfer_counterpart: None,
+                bank_linked: false,
             })
             .await
             .unwrap();

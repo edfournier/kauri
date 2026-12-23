@@ -43,6 +43,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::copy_monthly_plan,
             commands::list_transactions,
             commands::create_transaction,
+            commands::update_transaction,
+            commands::delete_transaction,
             commands::classify_transaction,
             commands::list_transfer_candidates,
             commands::link_transfer,

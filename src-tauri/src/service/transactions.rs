@@ -5,7 +5,8 @@ use uuid::Uuid;
 use super::dates::{days_apart, validated_date, validated_month};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    FinanceTransaction, NewTransaction, TransactionClassification, TransactionQuery, TransactionSource, MAX_SAFE_CENTS,
+    FinanceTransaction, TransactionClassification, TransactionDetails, TransactionQuery, TransactionSource,
+    TransferCounterpart, MAX_SAFE_CENTS,
 };
 use crate::store::{AccountStore, CategoryStore, TransactionStore};
 
@@ -35,41 +36,62 @@ impl TransactionService {
         self.transactions.list_transactions(query).await
     }
 
-    pub async fn create_transaction(&self, input: NewTransaction) -> AppResult<FinanceTransaction> {
-        validated_date(&input.date)?;
-
-        let description = input.description.trim().to_string();
-        if description.is_empty() {
-            return Err(AppError::new("Enter a description."));
-        }
-
-        if self.accounts.find_account(&input.account_id).await?.is_none() {
-            return Err(AppError::new("Choose an account."));
-        }
-
-        if input.amount_cents == 0 || input.amount_cents.unsigned_abs() > MAX_SAFE_CENTS as u64 {
-            return Err(AppError::new("Enter a valid amount."));
-        }
-
-        let (category_id, transfer) = self.classification_columns(&input.classification).await?;
-
-        let transaction = FinanceTransaction {
-            id: Uuid::new_v4().to_string(),
-            date: input.date,
-            description,
-            merchant: input.merchant,
-            amount_cents: input.amount_cents,
-            status: input.status,
-            category_id: category_id.map(Into::into),
-            category_hint: input.category_hint,
-            account_id: input.account_id,
-            source: TransactionSource::Manual,
-            transfer,
-            transfer_counterpart: None,
-        };
+    pub async fn create_transaction(&self, details: TransactionDetails) -> AppResult<FinanceTransaction> {
+        let transaction = self
+            .checked_transaction(Uuid::new_v4().to_string(), details, TransactionSource::Manual, None)
+            .await?;
 
         self.transactions.insert_transaction(&transaction).await?;
         Ok(transaction)
+    }
+
+    pub async fn update_transaction(
+        &self,
+        transaction_id: &str,
+        details: TransactionDetails,
+    ) -> AppResult<FinanceTransaction> {
+        let current = self.find_transaction(transaction_id).await?;
+        if current.bank_linked {
+            return Err(bank_owned());
+        }
+
+        let transaction = self
+            .checked_transaction(
+                current.id,
+                details,
+                current.source,
+                current.transfer_counterpart.clone(),
+            )
+            .await?;
+        let keep_link = transaction.transfer
+            && transaction.amount_cents == current.amount_cents
+            && transaction.account_id == current.account_id;
+
+        if !self.transactions.update_transaction(&transaction, keep_link).await? {
+            return Err(self.refusal(transaction_id).await);
+        }
+
+        self.find_transaction(transaction_id).await
+    }
+
+    pub async fn delete_transaction(&self, transaction_id: &str) -> AppResult<()> {
+        let transaction = self.find_transaction(transaction_id).await?;
+        if transaction.bank_linked {
+            return Err(bank_owned());
+        }
+
+        if !self.transactions.delete_transaction(transaction_id).await? {
+            return Err(self.refusal(transaction_id).await);
+        }
+        Ok(())
+    }
+
+    async fn refusal(&self, transaction_id: &str) -> AppError {
+        match self.transactions.find_transaction(transaction_id).await {
+            Ok(Some(_)) => bank_owned(),
+            Ok(None) => transaction_not_found(),
+            Err(error) => error,
+        }
     }
 
     pub async fn classify_transaction(
@@ -147,6 +169,47 @@ impl TransactionService {
         self.find_transaction(transaction_id).await
     }
 
+    async fn checked_transaction(
+        &self,
+        id: String,
+        details: TransactionDetails,
+        source: TransactionSource,
+        transfer_counterpart: Option<TransferCounterpart>,
+    ) -> AppResult<FinanceTransaction> {
+        validated_date(&details.date)?;
+
+        let description = details.description.trim().to_string();
+        if description.is_empty() {
+            return Err(AppError::new("Enter a description."));
+        }
+
+        if self.accounts.find_account(&details.account_id).await?.is_none() {
+            return Err(AppError::new("Choose an account."));
+        }
+
+        if details.amount_cents == 0 || details.amount_cents.unsigned_abs() > MAX_SAFE_CENTS as u64 {
+            return Err(AppError::new("Enter a valid amount."));
+        }
+
+        let (category_id, transfer) = self.classification_columns(&details.classification).await?;
+
+        Ok(FinanceTransaction {
+            id,
+            date: details.date,
+            description,
+            merchant: details.merchant,
+            amount_cents: details.amount_cents,
+            status: details.status,
+            category_id: category_id.map(Into::into),
+            category_hint: details.category_hint,
+            account_id: details.account_id,
+            source,
+            transfer,
+            transfer_counterpart,
+            bank_linked: false,
+        })
+    }
+
     async fn classification_columns<'a>(
         &self,
         classification: &'a TransactionClassification,
@@ -174,6 +237,12 @@ impl TransactionService {
             None => Err(AppError::new("Category not found.")),
         }
     }
+}
+
+fn bank_owned() -> AppError {
+    AppError::new(
+        "Your bank provides this transaction, so it can't be edited or deleted. You can still choose its category.",
+    )
 }
 
 fn transaction_not_found() -> AppError {
@@ -217,8 +286,8 @@ mod tests {
         })
     }
 
-    fn new_transaction(category_id: Option<&str>, amount_cents: i64) -> NewTransaction {
-        NewTransaction {
+    fn new_transaction(category_id: Option<&str>, amount_cents: i64) -> TransactionDetails {
+        TransactionDetails {
             date: "2026-12-03".into(),
             description: "Lunch".into(),
             merchant: None,
@@ -358,7 +427,7 @@ mod tests {
             query: "".into(),
             direction: None,
             source: None,
-            category_id: None,
+            category: None,
         };
         assert!(service.list_transactions(&query).await.is_err());
     }
@@ -500,5 +569,126 @@ mod tests {
         let candidates = service.list_transfer_candidates(&payment.id).await.unwrap();
 
         assert_eq!(candidates.len(), TRANSFER_CANDIDATE_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn edits_every_detail_of_a_manual_transaction() {
+        let (store, service) = setup().await;
+        add_category(&store, "salary", CategoryKind::Income).await;
+        let created = add_in(&service, "wallet", "2026-12-03", 1_250).await;
+
+        let mut details = new_transaction(Some("salary"), 250_000);
+        details.description = "  Paycheck ".into();
+        details.date = "2026-12-15".into();
+        details.account_id = "checking".into();
+        let updated = service.update_transaction(&created.id, details).await.unwrap();
+
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.description, "Paycheck");
+        assert_eq!(updated.date, "2026-12-15");
+        assert_eq!(updated.amount_cents, 250_000);
+        assert_eq!(updated.account_id, "checking");
+        assert_eq!(updated.category_id.as_deref(), Some("salary"));
+        assert_eq!(updated.source, TransactionSource::Manual);
+    }
+
+    #[tokio::test]
+    async fn an_edit_is_checked_like_a_new_transaction() {
+        let (_, service) = setup().await;
+        let created = add_in(&service, "wallet", "2026-12-03", 1_250).await;
+
+        let mut blank = new_transaction(None, 1_250);
+        blank.description = " ".into();
+        let mut no_account = new_transaction(None, 1_250);
+        no_account.account_id = "missing".into();
+
+        assert!(service.update_transaction(&created.id, blank).await.is_err());
+        assert!(service.update_transaction(&created.id, no_account).await.is_err());
+        assert!(service
+            .update_transaction(&created.id, new_transaction(None, 0))
+            .await
+            .is_err());
+        assert!(service
+            .update_transaction(&created.id, new_transaction(Some("missing"), 1_250))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn editing_or_deleting_an_unknown_transaction_is_an_error() {
+        let (_, service) = setup().await;
+
+        let edit = service
+            .update_transaction("missing", new_transaction(None, 1_250))
+            .await;
+        let delete = service.delete_transaction("missing").await;
+
+        assert_eq!(edit.unwrap_err().message, "Transaction not found.");
+        assert_eq!(delete.unwrap_err().message, "Transaction not found.");
+    }
+
+    async fn linked_pair(service: &TransactionService) -> (FinanceTransaction, FinanceTransaction) {
+        let payment = add_in(service, "checking", "2026-12-03", -5_000).await;
+        let received = add_in(service, "visa", "2026-12-04", 5_000).await;
+        service.link_transfer(&payment.id, &received.id).await.unwrap();
+        (payment, received)
+    }
+
+    fn transfer_details(account_id: &str, amount_cents: i64) -> TransactionDetails {
+        let mut details = new_transaction(None, amount_cents);
+        details.account_id = account_id.into();
+        details.classification = TransactionClassification::Transfer;
+        details
+    }
+
+    #[tokio::test]
+    async fn editing_a_linked_transfer_keeps_its_link_when_its_amount_and_account_stay() {
+        let (store, service) = setup().await;
+        let (payment, received) = linked_pair(&service).await;
+
+        let mut details = transfer_details("checking", -5_000);
+        details.description = "Card payment".into();
+        let updated = service.update_transaction(&payment.id, details).await.unwrap();
+
+        assert_eq!(updated.transfer_counterpart.unwrap().transaction_id, received.id);
+        assert!(find(&store, &received.id).await.transfer_counterpart.is_some());
+    }
+
+    #[tokio::test]
+    async fn changing_a_linked_transfers_amount_account_or_category_unlinks_it() {
+        let (store, service) = setup().await;
+        add_category(&store, "groceries", CategoryKind::Expense).await;
+
+        for details in [
+            transfer_details("checking", -4_000),
+            transfer_details("wallet", -5_000),
+            new_transaction(Some("groceries"), -5_000),
+        ] {
+            let (payment, received) = linked_pair(&service).await;
+            let mut details = details;
+            if details.classification != TransactionClassification::Transfer {
+                details.account_id = "checking".into();
+            }
+
+            let updated = service.update_transaction(&payment.id, details).await.unwrap();
+
+            assert!(updated.transfer_counterpart.is_none());
+            let other = find(&store, &received.id).await;
+            assert!(other.transfer);
+            assert!(other.transfer_counterpart.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_one_side_of_a_transfer_leaves_the_other_one_sided() {
+        let (store, service) = setup().await;
+        let (payment, received) = linked_pair(&service).await;
+
+        service.delete_transaction(&payment.id).await.unwrap();
+
+        assert!(store.find_transaction(&payment.id).await.unwrap().is_none());
+        let other = find(&store, &received.id).await;
+        assert!(other.transfer);
+        assert!(other.transfer_counterpart.is_none());
     }
 }

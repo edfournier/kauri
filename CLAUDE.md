@@ -318,12 +318,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Transactions
 
 - Transactions have no type: the amount is signed (money in positive, money out negative, never zero), and any transaction can take any category.
-- A transaction is classified as uncategorized, a category or a transfer (`TransactionClassification`, used by `NewTransaction` and `classify_transaction`).
+- A transaction is classified as uncategorized, a category or a transfer (`TransactionClassification`, used by `TransactionDetails` and `classify_transaction`).
+- `TransactionDetails` holds everything the user enters, for both `create_transaction` and `update_transaction`, which check it the same way.
+- A transaction whose bank account still feeds its account (reported as `bankLinked`) belongs to the bank: it can be categorized or marked as a transfer, but not edited or deleted. That covers imported rows and matched ones.
+- Any other transaction can be edited and deleted, including rows left from an unlinked bank account or a disconnected bank. The store's update and delete check the same rule, so a sync that matches the row first makes them fail instead of overwriting it.
+- Moving such a row to another account drops its bank account and `external_id`, so it never becomes bank-owned again.
 
 ### Transactions Page
 
 - Transactions are grouped by day, with each day in its own card under its date.
 - Each row's category menu only chooses a value (Uncategorized, Transfer or a category), never an action.
+- Rows the user can edit end with edit and delete buttons. Edit opens `TransactionDialog` filled in with the transaction, and delete asks in a `ConfirmDialog`. Rows a bank feeds have neither.
+- The Category filter offers All categories, Uncategorized (no category and not a transfer), Transfers, then each category. It's sent as a `CategoryFilter`, and `domain/transactions.ts` turns it into the dropdown's options and back.
 - A transfer shows a `TransferLinkChip` beside it: Link, which opens `TransferLinkDialog` to pick from the transfer candidates, or the other side's account with an × to unlink.
 - Transfers show a neutral icon and amount.
 
@@ -332,7 +338,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - A transfer has no category.
 - It can be linked to its other side, a transaction in another account with exactly the opposite amount, which is then a transfer too and loses its category. Each side points at the other.
 - A transfer with no other side (a one sided transfer, such as a card payment from an account Kauri doesn't track) is also valid.
-- Unlinking, choosing a category for either side, or deleting either side leaves the other as a one sided transfer.
+- Unlinking, choosing a category for either side, deleting either side, or editing either side's amount or account leaves the other as a one sided transfer. An edit that keeps the amount, the account and the transfer keeps the link.
 - The link picker lists the unlinked transactions in other accounts with the opposite amount, closest date first, up to 20.
 
 ### Connecting a Bank

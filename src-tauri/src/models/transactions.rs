@@ -54,6 +54,7 @@ pub struct FinanceTransaction {
     pub transfer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer_counterpart: Option<TransferCounterpart>,
+    pub bank_linked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -79,7 +80,7 @@ pub struct CategoryChoice {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct NewTransaction {
+pub struct TransactionDetails {
     pub date: String,
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,5 +103,13 @@ pub struct TransactionQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<TransactionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category_id: Option<String>,
+    pub category: Option<CategoryFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CategoryFilter {
+    Category(CategoryChoice),
+    Uncategorized,
+    Transfers,
 }
