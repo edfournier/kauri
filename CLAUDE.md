@@ -98,7 +98,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - Call `notify.success`, `notify.info` or `notify.error` from `hooks/use-notices.ts`. The `Toaster` in `App.tsx` stacks up to three, and a repeated message restarts its timer.
     - Failed queries and mutations become error toasts on their own, through the `QueryClient`'s caches in `query-client.ts`. A mutation can set `meta.errorPrefix` to lead its message (the bank sync uses "Couldn't sync").
     - A dialog whose save fails stays open, so the user can retry while the toast explains why.
-- A page whose data fails to load shows `LoadError` in place of its content, with Try again, never its empty state. `failedLoad` in `hooks/failed-load.ts` picks out the page's failed queries, and actions that need the missing data are disabled.
+- A page whose data fails to load shows `LoadError` in place of its content, with Try again, never its empty state. `failedLoad` in `components/ui/failed-load.ts` picks out the page's failed queries, and actions that need the missing data are disabled.
 - Form validation and similar notes about what's on screen stay inline, in an `Alert` (an empty list's note uses the `info` tone).
 - Avoid popups on popups: editors that already open in a `Modal`, like Manage categories, use a single Save button and no extra confirmations.
 

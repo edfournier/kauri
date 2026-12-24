@@ -1,7 +1,11 @@
 import { CircleAlert, RotateCw } from "lucide-react";
-import type { FailedLoad } from "../../hooks/failed-load";
 import { Button } from "./Button";
 import { EmptyState } from "./EmptyState";
+
+export type FailedLoad = {
+    retrying: boolean;
+    retry: () => void;
+};
 
 type LoadErrorProps = {
     title: string;

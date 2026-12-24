@@ -1,13 +1,10 @@
+import type { FailedLoad } from "./LoadError";
+
 type LoadedQuery = {
     data: unknown;
     error: Error | null;
     isFetching: boolean;
     refetch: () => Promise<unknown>;
-};
-
-export type FailedLoad = {
-    retrying: boolean;
-    retry: () => void;
 };
 
 export function failedLoad(...queries: LoadedQuery[]): FailedLoad | undefined {
