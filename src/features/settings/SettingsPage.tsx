@@ -1,8 +1,8 @@
 import { Card } from "../../components/ui/Card";
 import { LoadError } from "../../components/ui/LoadError";
+import { failedLoad } from "../../components/ui/failed-load";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
-import { failedLoad } from "../../hooks/failed-load";
 import { useSettings } from "../../hooks/use-settings";
 import { PlaidSettingsSection } from "./PlaidSettingsSection";
 
