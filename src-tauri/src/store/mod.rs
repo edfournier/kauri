@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use crate::error::AppResult;
 use crate::models::{
     Account, BankConnection, BankConnectionStatus, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan,
-    SettingId, TransactionQuery, TransactionSource, TransactionStatus,
+    SettingId, TransactionOwnership, TransactionQuery, TransactionSource, TransactionStatus,
 };
 
 #[async_trait]
@@ -36,13 +36,8 @@ pub trait BankConnectionStore: Send + Sync {
 pub trait BankSyncTransaction: Send {
     async fn find_bank_connection(&mut self, id: &str) -> AppResult<Option<BankConnection>>;
     async fn find_sync_cursor(&mut self, connection_id: &str) -> AppResult<Option<String>>;
-    async fn list_imported_transactions(&mut self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>>;
-    async fn list_match_candidates(
-        &mut self,
-        account_id: &str,
-        bank_account_id: &str,
-        from: &str,
-    ) -> AppResult<Vec<MatchCandidate>>;
+    async fn list_imported_transactions(&mut self, connection_id: &str) -> AppResult<Vec<StoredImport>>;
+    async fn list_match_candidates(&mut self, account_id: &str, from: &str) -> AppResult<Vec<MatchCandidate>>;
     async fn apply_bank_sync(&mut self, update: &BankSyncUpdate) -> AppResult<()>;
     async fn commit(self: Box<Self>) -> AppResult<()>;
 }
@@ -102,7 +97,12 @@ pub struct ImportedTransaction {
     pub amount_cents: i64,
     pub status: TransactionStatus,
     pub source: TransactionSource,
-    pub matched: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredImport {
+    pub transaction: ImportedTransaction,
+    pub ownership: TransactionOwnership,
 }
 
 #[async_trait]

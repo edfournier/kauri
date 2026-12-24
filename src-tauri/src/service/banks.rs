@@ -341,7 +341,8 @@ mod tests {
     use crate::models::BankProvider;
     use crate::models::{
         AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
-        NewAccountFromBank, PlaidEnvironment, PlaidLinkSuccess, SettingId, TransactionSource, TransactionStatus,
+        NewAccountFromBank, PlaidEnvironment, PlaidLinkSuccess, SettingId, TransactionOwnership, TransactionSource,
+        TransactionStatus,
     };
     use crate::models::{TransactionClassification, TransactionDetails};
     use crate::providers::plaid::fake::{
@@ -593,7 +594,7 @@ mod tests {
             source: TransactionSource::Manual,
             transfer: false,
             transfer_counterpart: None,
-            bank_linked: false,
+            ownership: TransactionOwnership::Manual,
         };
         store.insert_transaction(&transaction).await.unwrap();
 
@@ -1005,7 +1006,7 @@ mod tests {
             source: TransactionSource::Manual,
             transfer: false,
             transfer_counterpart: None,
-            bank_linked: false,
+            ownership: TransactionOwnership::Manual,
         }
     }
 
@@ -1292,7 +1293,7 @@ mod tests {
         service.sync_banks().await.unwrap();
         let transactions = TransactionService::new(store.clone(), store.clone(), store.clone());
         let imported = account_transactions(&store, &account_id).await.remove(0);
-        assert!(imported.bank_linked);
+        assert_eq!(imported.ownership, TransactionOwnership::Imported);
 
         let details = TransactionDetails {
             date: imported.date.clone(),
@@ -1357,7 +1358,7 @@ mod tests {
         let mut imported = account_transactions(&store, &account_id).await;
         imported.sort_by_key(|transaction| transaction.amount_cents);
         let (first, second) = (imported.remove(0), imported.remove(0));
-        assert!(!first.bank_linked);
+        assert_eq!(first.ownership, TransactionOwnership::History);
 
         let details = TransactionDetails {
             date: first.date.clone(),
@@ -1373,7 +1374,7 @@ mod tests {
         transactions.delete_transaction(&second.id).await.unwrap();
 
         assert_eq!(edited.description, "Renamed");
-        assert!(!edited.bank_linked);
+        assert_eq!(edited.ownership, TransactionOwnership::History);
         assert!(store.find_transaction(&second.id).await.unwrap().is_none());
     }
 
@@ -1420,7 +1421,7 @@ mod tests {
         let moved = transactions.update_transaction(&old.id, details).await.unwrap();
 
         assert_eq!(moved.account_id, added[0].id);
-        assert!(!moved.bank_linked);
+        assert_eq!(moved.ownership, TransactionOwnership::History);
         transactions.delete_transaction(&old.id).await.unwrap();
     }
 

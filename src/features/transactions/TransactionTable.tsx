@@ -7,7 +7,7 @@ import { IconButton } from "../../components/ui/IconButton";
 import { Money } from "../../components/ui/Money";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { accountName } from "../../domain/accounts";
-import { classificationOf, dayLabel, directionOf, groupByDate } from "../../domain/transactions";
+import { classificationOf, dayLabel, directionOf, groupByDate, isBankOwned } from "../../domain/transactions";
 import { CategorySelect } from "./CategorySelect";
 import { TransactionIdentity } from "./TransactionIdentity";
 import { TransferLinkChip } from "./TransferLinkChip";
@@ -109,7 +109,7 @@ export function TransactionTable({
                                         </div>
 
                                         <div className="flex gap-0.5 pl-13 opacity-60 transition group-focus-within:opacity-100 group-hover:opacity-100 md:justify-end md:pl-0">
-                                            {!transaction.bankLinked && (
+                                            {!isBankOwned(transaction) && (
                                                 <>
                                                     <IconButton
                                                         icon={Pencil}

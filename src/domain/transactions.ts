@@ -71,6 +71,10 @@ export function matchesCategoryFilter(transaction: FinanceTransaction, filter: C
     }
 }
 
+export function isBankOwned({ ownership }: FinanceTransaction): boolean {
+    return ownership === "imported" || ownership === "matched";
+}
+
 export function directionOf(amountCents: number): TransactionDirection {
     return amountCents > 0 ? "in" : "out";
 }

@@ -163,7 +163,7 @@ export type FinanceTransaction = {
 	source: TransactionSource,
 	transfer: boolean,
 	transferCounterpart?: TransferCounterpart | null,
-	bankLinked: boolean,
+	ownership: TransactionOwnership,
 };
 
 export type MonthlyPlan = {
@@ -224,6 +224,8 @@ export type TransactionDetails = {
 };
 
 export type TransactionDirection = "in" | "out";
+
+export type TransactionOwnership = "manual" | "imported" | "matched" | "history";
 
 export type TransactionQuery = {
 	month: string,

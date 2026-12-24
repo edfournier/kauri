@@ -1,62 +1,32 @@
 use async_trait::async_trait;
-use sqlx::SqliteConnection;
+use sqlx::{FromRow, SqliteConnection};
 
 use super::{parsed, SqliteStore};
-use crate::store::{ImportedTransaction, MatchCandidate, TransactionStore};
+use crate::store::{ImportedTransaction, MatchCandidate, StoredImport, TransactionStore};
 use crate::{
-    AppResult, CategoryFilter, FinanceTransaction, TransactionDirection, TransactionQuery, TransactionSource,
-    TransactionStatus, TransferCounterpart,
+    AppResult, CategoryFilter, FinanceTransaction, TransactionDirection, TransactionOwnership, TransactionQuery,
+    TransactionSource, TransactionStatus, TransferCounterpart,
 };
 
-macro_rules! columns {
-    () => {
-        "t.id, t.date, t.description, t.merchant, t.amount_cents, t.status, t.category_id, t.category_hint, t.account_id, t.source, t.transfer, p.id, p.account_id,
-         EXISTS (SELECT 1 FROM bank_accounts b WHERE b.id = t.bank_account_id AND b.account_id = t.account_id)"
-    };
-}
+const LIST_MONTH_SQL: &str = "SELECT t.*
+     FROM transaction_view t
+     JOIN accounts a ON a.id = t.account_id
+     LEFT JOIN categories c ON c.id = t.category_id
+     WHERE t.date >= ?1 AND t.date < ?1 || '~'
+       AND (?2 IS NULL OR (?2 = 'in' AND t.amount_cents > 0) OR (?2 = 'out' AND t.amount_cents < 0))
+       AND (?3 IS NULL OR t.source = ?3)
+       AND (?4 IS NULL
+            OR (?4 = 'category' AND t.category_id = ?5)
+            OR (?4 = 'uncategorized' AND t.category_id IS NULL AND t.transfer = 0)
+            OR (?4 = 'transfers' AND t.transfer = 1))
+       AND (?6 = '' OR instr(
+            lower(t.description || ' ' || coalesce(t.merchant, '') || ' ' || a.name || ' ' || coalesce(c.name, '')),
+            lower(?6)) > 0)
+     ORDER BY t.date DESC, t.entry_order DESC";
 
-macro_rules! from_transactions {
-    () => {
-        " FROM transactions t LEFT JOIN transactions p ON p.id = t.transfer_counterpart_id"
-    };
-}
-
-const LIST_MONTH_SQL: &str = concat!(
-    "SELECT ",
-    columns!(),
-    from_transactions!(),
-    "
-      LEFT JOIN categories c ON c.id = t.category_id
-      JOIN accounts a ON a.id = t.account_id
-      WHERE t.date >= ?1 AND t.date < ?1 || '~'
-        AND (?2 IS NULL OR (?2 = 'in' AND t.amount_cents > 0) OR (?2 = 'out' AND t.amount_cents < 0))
-        AND (?3 IS NULL OR t.source = ?3)
-        AND (?4 IS NULL
-             OR (?4 = 'category' AND t.category_id = ?5)
-             OR (?4 = 'uncategorized' AND t.category_id IS NULL AND t.transfer = 0)
-             OR (?4 = 'transfers' AND t.transfer = 1))
-        AND (?6 = '' OR instr(
-             lower(t.description || ' ' || coalesce(t.merchant, '') || ' ' || a.name || ' ' || coalesce(c.name, '')),
-             lower(?6)) > 0)
-      ORDER BY t.date DESC, t.rowid DESC"
-);
-
-#[cfg(test)]
-const LIST_ALL_SQL: &str = concat!(
-    "SELECT ",
-    columns!(),
-    from_transactions!(),
-    " ORDER BY t.date DESC, t.rowid DESC"
-);
-
-const GET_SQL: &str = concat!("SELECT ", columns!(), from_transactions!(), " WHERE t.id = ?1");
-
-const LIST_TRANSFER_CANDIDATES_SQL: &str = concat!(
-    "SELECT ",
-    columns!(),
-    from_transactions!(),
-    " WHERE t.account_id <> ?1 AND t.amount_cents = ?2 AND t.transfer_counterpart_id IS NULL"
-);
+const LIST_TRANSFER_CANDIDATES_SQL: &str = "SELECT *
+     FROM transaction_view
+     WHERE account_id <> ?1 AND amount_cents = ?2 AND transfer_counterpart_id IS NULL";
 
 const CLEAR_COUNTERPART_SQL: &str =
     "UPDATE transactions SET transfer_counterpart_id = NULL WHERE transfer_counterpart_id = ?1";
@@ -72,65 +42,68 @@ const LINK_TRANSFER_SQL: &str = "UPDATE transactions
      SET transfer = 1, category_id = NULL, transfer_counterpart_id = ?2
      WHERE id = ?1";
 
-macro_rules! not_fed_by_a_bank {
-    () => {
-        " AND NOT EXISTS (SELECT 1 FROM bank_accounts b
-             WHERE b.id = transactions.bank_account_id AND b.account_id = transactions.account_id)"
-    };
-}
-
-const UPDATE_SQL: &str = concat!(
-    "UPDATE transactions
+const UPDATE_SQL: &str = "UPDATE transactions
      SET date = ?2, description = ?3, merchant = ?4, amount_cents = ?5, status = ?6, category_id = ?7,
          category_hint = ?8, account_id = ?9, transfer = ?10,
          bank_account_id = CASE WHEN account_id = ?9 THEN bank_account_id END,
          external_id = CASE WHEN account_id = ?9 THEN external_id END,
          matched = CASE WHEN account_id = ?9 THEN matched ELSE 0 END
-     WHERE id = ?1",
-    not_fed_by_a_bank!()
-);
+     WHERE id = (SELECT id FROM transaction_view WHERE id = ?1 AND ownership IN ('manual', 'history'))";
 
-const DELETE_SQL: &str = concat!("DELETE FROM transactions WHERE id = ?1", not_fed_by_a_bank!());
+const DELETE_SQL: &str = "DELETE FROM transactions
+     WHERE id = (SELECT id FROM transaction_view WHERE id = ?1 AND ownership IN ('manual', 'history'))";
 
 const UNLINK_TRANSFER_SQL: &str = "UPDATE transactions SET transfer_counterpart_id = NULL
      WHERE transfer_counterpart_id IS NOT NULL AND (id = ?1 OR transfer_counterpart_id = ?1)";
 
-const LIST_IMPORTED_SQL: &str = "SELECT t.id, t.account_id, t.bank_account_id, t.external_id, t.date, t.description,
-            t.merchant, t.amount_cents, t.status, t.source, t.matched
-     FROM transactions t
+const LIST_IMPORTED_SQL: &str = "SELECT t.*
+     FROM transaction_view t
      JOIN bank_accounts b ON b.id = t.bank_account_id
      WHERE b.connection_id = ?1";
 
-type ImportedRow = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    String,
-    Option<String>,
-    i64,
-    String,
-    String,
-    bool,
-);
+const LIST_MATCH_CANDIDATES_SQL: &str = "SELECT id, date, amount_cents
+     FROM transaction_view
+     WHERE account_id = ?1 AND date >= ?2 AND ownership IN ('manual', 'history')";
 
-type TransactionRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    i64,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    String,
-    bool,
-    Option<String>,
-    Option<String>,
-    bool,
-);
+#[derive(FromRow)]
+struct TransactionRow {
+    id: String,
+    date: String,
+    description: String,
+    merchant: Option<String>,
+    amount_cents: i64,
+    status: String,
+    category_id: Option<String>,
+    category_hint: Option<String>,
+    account_id: String,
+    source: String,
+    transfer: bool,
+    transfer_counterpart_id: Option<String>,
+    transfer_counterpart_account_id: Option<String>,
+    ownership: String,
+}
+
+#[derive(FromRow)]
+struct ImportedRow {
+    id: String,
+    account_id: String,
+    bank_account_id: String,
+    external_id: String,
+    date: String,
+    description: String,
+    merchant: Option<String>,
+    amount_cents: i64,
+    status: String,
+    source: String,
+    ownership: String,
+}
+
+#[derive(FromRow)]
+struct MatchCandidateRow {
+    id: String,
+    date: String,
+    amount_cents: i64,
+}
 
 fn direction_str(direction: TransactionDirection) -> &'static str {
     match direction {
@@ -140,43 +113,28 @@ fn direction_str(direction: TransactionDirection) -> &'static str {
 }
 
 fn transaction(row: TransactionRow) -> AppResult<FinanceTransaction> {
-    let (
-        id,
-        date,
-        description,
-        merchant,
-        amount_cents,
-        status,
-        category_id,
-        category_hint,
-        account_id,
-        source,
-        transfer,
-        counterpart_id,
-        counterpart_account_id,
-        bank_linked,
-    ) = row;
-    let transfer_counterpart = counterpart_id
-        .zip(counterpart_account_id)
+    let transfer_counterpart = row
+        .transfer_counterpart_id
+        .zip(row.transfer_counterpart_account_id)
         .map(|(transaction_id, account_id)| TransferCounterpart {
             transaction_id,
             account_id,
         });
 
     Ok(FinanceTransaction {
-        id,
-        date,
-        description,
-        merchant,
-        amount_cents,
-        status: parsed(&status, TransactionStatus::parse, "status")?,
-        category_id,
-        category_hint,
-        account_id,
-        source: parsed(&source, TransactionSource::parse, "source")?,
-        transfer,
+        id: row.id,
+        date: row.date,
+        description: row.description,
+        merchant: row.merchant,
+        amount_cents: row.amount_cents,
+        status: parsed(&row.status, TransactionStatus::parse, "status")?,
+        category_id: row.category_id,
+        category_hint: row.category_hint,
+        account_id: row.account_id,
+        source: parsed(&row.source, TransactionSource::parse, "source")?,
+        transfer: row.transfer,
         transfer_counterpart,
-        bank_linked,
+        ownership: parsed(&row.ownership, TransactionOwnership::parse, "ownership")?,
     })
 }
 
@@ -189,64 +147,52 @@ fn category_filter_columns(filter: Option<&CategoryFilter>) -> (Option<&'static 
     }
 }
 
-fn imported_transaction(row: ImportedRow) -> AppResult<ImportedTransaction> {
-    let (
-        id,
-        account_id,
-        bank_account_id,
-        external_id,
-        date,
-        description,
-        merchant,
-        amount_cents,
-        status,
-        source,
-        matched,
-    ) = row;
-    Ok(ImportedTransaction {
-        id,
-        account_id,
-        bank_account_id,
-        external_id,
-        date,
-        description,
-        merchant,
-        amount_cents,
-        status: parsed(&status, TransactionStatus::parse, "status")?,
-        source: parsed(&source, TransactionSource::parse, "source")?,
-        matched,
+fn stored_import(row: ImportedRow) -> AppResult<StoredImport> {
+    Ok(StoredImport {
+        ownership: parsed(&row.ownership, TransactionOwnership::parse, "ownership")?,
+        transaction: ImportedTransaction {
+            id: row.id,
+            account_id: row.account_id,
+            bank_account_id: row.bank_account_id,
+            external_id: row.external_id,
+            date: row.date,
+            description: row.description,
+            merchant: row.merchant,
+            amount_cents: row.amount_cents,
+            status: parsed(&row.status, TransactionStatus::parse, "status")?,
+            source: parsed(&row.source, TransactionSource::parse, "source")?,
+        },
     })
 }
 
 pub(super) async fn imported_transactions(
     db: &mut SqliteConnection,
     connection_id: &str,
-) -> AppResult<Vec<ImportedTransaction>> {
+) -> AppResult<Vec<StoredImport>> {
     let rows = sqlx::query_as::<_, ImportedRow>(LIST_IMPORTED_SQL)
         .bind(connection_id)
         .fetch_all(&mut *db)
         .await?;
-    rows.into_iter().map(imported_transaction).collect()
+    rows.into_iter().map(stored_import).collect()
 }
 
 pub(super) async fn match_candidates(
     db: &mut SqliteConnection,
     account_id: &str,
-    bank_account_id: &str,
     from: &str,
 ) -> AppResult<Vec<MatchCandidate>> {
-    let rows = sqlx::query_as::<_, (String, String, i64)>(
-        "SELECT id, date, amount_cents FROM transactions
-         WHERE account_id = ?1 AND bank_account_id IS NOT ?2 AND date >= ?3",
-    )
-    .bind(account_id)
-    .bind(bank_account_id)
-    .bind(from)
-    .fetch_all(&mut *db)
-    .await?;
+    let rows = sqlx::query_as::<_, MatchCandidateRow>(LIST_MATCH_CANDIDATES_SQL)
+        .bind(account_id)
+        .bind(from)
+        .fetch_all(&mut *db)
+        .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, date, amount_cents)| MatchCandidate { id, date, amount_cents })
+        .map(|row| MatchCandidate {
+            id: row.id,
+            date: row.date,
+            amount_cents: row.amount_cents,
+        })
         .collect())
 }
 
@@ -267,7 +213,7 @@ impl TransactionStore for SqliteStore {
     }
 
     async fn find_transaction(&self, id: &str) -> AppResult<Option<FinanceTransaction>> {
-        let row = sqlx::query_as::<_, TransactionRow>(GET_SQL)
+        let row = sqlx::query_as::<_, TransactionRow>("SELECT * FROM transaction_view WHERE id = ?1")
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -417,9 +363,10 @@ impl TransactionStore for SqliteStore {
 #[cfg(test)]
 impl SqliteStore {
     pub(crate) async fn all_transactions(&self) -> AppResult<Vec<FinanceTransaction>> {
-        let rows = sqlx::query_as::<_, TransactionRow>(LIST_ALL_SQL)
-            .fetch_all(&self.pool)
-            .await?;
+        let rows =
+            sqlx::query_as::<_, TransactionRow>("SELECT * FROM transaction_view ORDER BY date DESC, entry_order DESC")
+                .fetch_all(&self.pool)
+                .await?;
         rows.into_iter().map(transaction).collect()
     }
 }
@@ -444,7 +391,7 @@ mod tests {
             source: TransactionSource::Manual,
             transfer: false,
             transfer_counterpart: None,
-            bank_linked: false,
+            ownership: TransactionOwnership::Manual,
         }
     }
 
@@ -592,7 +539,7 @@ mod tests {
         assert_eq!(stored.status, TransactionStatus::Pending);
         assert_eq!(stored.category_id.as_deref(), Some("groceries"));
         assert_eq!(stored.account_id, "visa");
-        assert!(!stored.bank_linked);
+        assert_eq!(stored.ownership, TransactionOwnership::Manual);
     }
 
     #[tokio::test]

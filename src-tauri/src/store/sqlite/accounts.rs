@@ -1,32 +1,30 @@
 use async_trait::async_trait;
+use sqlx::FromRow;
 
 use super::{parsed, SqliteStore};
 use crate::store::AccountStore;
 use crate::{Account, AccountLink, AccountType, AppResult};
 
-macro_rules! select_accounts {
-    () => {
-        "SELECT a.id, a.name, a.account_type, b.connection_id, c.institution_name, b.mask
-         FROM accounts a
-         LEFT JOIN bank_accounts b ON b.account_id = a.id
-         LEFT JOIN bank_connections c ON c.id = b.connection_id"
-    };
+#[derive(FromRow)]
+struct AccountRow {
+    id: String,
+    name: String,
+    account_type: String,
+    connection_id: Option<String>,
+    institution_name: Option<String>,
+    mask: Option<String>,
 }
 
-const LIST_SQL: &str = concat!(select_accounts!(), " ORDER BY a.name");
-const GET_SQL: &str = concat!(select_accounts!(), " WHERE a.id = ?1");
-const LIST_BY_NAME_SQL: &str = concat!(select_accounts!(), " WHERE a.name = ?1 ORDER BY a.id");
-
-type AccountRow = (String, String, String, Option<String>, Option<String>, Option<String>);
-
 fn account(row: AccountRow) -> AppResult<Account> {
-    let (id, name, account_type, connection_id, institution_name, mask) = row;
+    let AccountRow {
+        institution_name, mask, ..
+    } = row;
 
     Ok(Account {
-        id,
-        name,
-        account_type: parsed(&account_type, AccountType::parse, "account type")?,
-        link: connection_id.map(|connection_id| AccountLink {
+        id: row.id,
+        name: row.name,
+        account_type: parsed(&row.account_type, AccountType::parse, "account type")?,
+        link: row.connection_id.map(|connection_id| AccountLink {
             connection_id,
             institution_name,
             mask,
@@ -37,12 +35,14 @@ fn account(row: AccountRow) -> AppResult<Account> {
 #[async_trait]
 impl AccountStore for SqliteStore {
     async fn list_accounts(&self) -> AppResult<Vec<Account>> {
-        let rows = sqlx::query_as::<_, AccountRow>(LIST_SQL).fetch_all(&self.pool).await?;
+        let rows = sqlx::query_as::<_, AccountRow>("SELECT * FROM account_view ORDER BY name")
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter().map(account).collect()
     }
 
     async fn find_account(&self, id: &str) -> AppResult<Option<Account>> {
-        let row = sqlx::query_as::<_, AccountRow>(GET_SQL)
+        let row = sqlx::query_as::<_, AccountRow>("SELECT * FROM account_view WHERE id = ?1")
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -50,7 +50,7 @@ impl AccountStore for SqliteStore {
     }
 
     async fn find_accounts_by_name(&self, name: &str) -> AppResult<Vec<Account>> {
-        let rows = sqlx::query_as::<_, AccountRow>(LIST_BY_NAME_SQL)
+        let rows = sqlx::query_as::<_, AccountRow>("SELECT * FROM account_view WHERE name = ?1 ORDER BY id")
             .bind(name)
             .fetch_all(&self.pool)
             .await?;

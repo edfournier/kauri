@@ -7,7 +7,7 @@ use super::transactions::{imported_transactions, match_candidates};
 use super::SqliteStore;
 #[cfg(test)]
 use crate::store::BankConnectionStore;
-use crate::store::{BankSyncTransaction, BankSyncUpdate, ImportedTransaction, MatchCandidate};
+use crate::store::{BankSyncTransaction, BankSyncUpdate, MatchCandidate, StoredImport};
 use crate::{AppResult, BankConnection};
 
 pub(super) struct SqliteBankSync {
@@ -31,17 +31,12 @@ impl BankSyncTransaction for SqliteBankSync {
         sync_cursor(&mut self.transaction, connection_id).await
     }
 
-    async fn list_imported_transactions(&mut self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>> {
+    async fn list_imported_transactions(&mut self, connection_id: &str) -> AppResult<Vec<StoredImport>> {
         imported_transactions(&mut self.transaction, connection_id).await
     }
 
-    async fn list_match_candidates(
-        &mut self,
-        account_id: &str,
-        bank_account_id: &str,
-        from: &str,
-    ) -> AppResult<Vec<MatchCandidate>> {
-        match_candidates(&mut self.transaction, account_id, bank_account_id, from).await
+    async fn list_match_candidates(&mut self, account_id: &str, from: &str) -> AppResult<Vec<MatchCandidate>> {
+        match_candidates(&mut self.transaction, account_id, from).await
     }
 
     async fn apply_bank_sync(&mut self, update: &BankSyncUpdate) -> AppResult<()> {
@@ -71,7 +66,7 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub(crate) async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<ImportedTransaction>> {
+    pub(crate) async fn list_imported_transactions(&self, connection_id: &str) -> AppResult<Vec<StoredImport>> {
         self.begin_bank_sync()
             .await?
             .list_imported_transactions(connection_id)

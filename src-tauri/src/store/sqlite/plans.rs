@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use sqlx::FromRow;
 
 use super::SqliteStore;
 use crate::store::PlanStore;
@@ -9,16 +10,24 @@ use crate::{AppResult, MonthlyPlan};
 const UPSERT_PLAN_SQL: &str = "INSERT INTO category_plans (month, category_id, amount_cents) VALUES (?1, ?2, ?3)
      ON CONFLICT (month, category_id) DO UPDATE SET amount_cents = excluded.amount_cents";
 
+#[derive(FromRow)]
+struct CategoryPlanRow {
+    category_id: String,
+    amount_cents: i64,
+}
+
 #[async_trait]
 impl PlanStore for SqliteStore {
     async fn get_monthly_plan(&self, month: &str) -> AppResult<MonthlyPlan> {
-        let category_cents =
-            sqlx::query_as::<_, (String, i64)>("SELECT category_id, amount_cents FROM category_plans WHERE month = ?1")
-                .bind(month)
-                .fetch_all(&self.pool)
-                .await?
-                .into_iter()
-                .collect::<BTreeMap<_, _>>();
+        let category_cents = sqlx::query_as::<_, CategoryPlanRow>(
+            "SELECT category_id, amount_cents FROM category_plans WHERE month = ?1",
+        )
+        .bind(month)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|row| (row.category_id, row.amount_cents))
+        .collect::<BTreeMap<_, _>>();
 
         Ok(MonthlyPlan {
             month: month.to_string(),
