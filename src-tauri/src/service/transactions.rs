@@ -5,8 +5,8 @@ use uuid::Uuid;
 use super::dates::{days_apart, validated_date, validated_month};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    FinanceTransaction, TransactionClassification, TransactionDetails, TransactionQuery, TransactionSource,
-    TransferCounterpart, MAX_SAFE_CENTS,
+    FinanceTransaction, TransactionClassification, TransactionDetails, TransactionOwnership, TransactionQuery,
+    TransactionSource, TransferCounterpart, MAX_SAFE_CENTS,
 };
 use crate::store::{AccountStore, CategoryStore, TransactionStore};
 
@@ -51,7 +51,7 @@ impl TransactionService {
         details: TransactionDetails,
     ) -> AppResult<FinanceTransaction> {
         let current = self.find_transaction(transaction_id).await?;
-        if current.bank_linked {
+        if current.ownership.is_bank_owned() {
             return Err(bank_owned());
         }
 
@@ -76,7 +76,7 @@ impl TransactionService {
 
     pub async fn delete_transaction(&self, transaction_id: &str) -> AppResult<()> {
         let transaction = self.find_transaction(transaction_id).await?;
-        if transaction.bank_linked {
+        if transaction.ownership.is_bank_owned() {
             return Err(bank_owned());
         }
 
@@ -206,7 +206,7 @@ impl TransactionService {
             source,
             transfer,
             transfer_counterpart,
-            bank_linked: false,
+            ownership: TransactionOwnership::Manual,
         })
     }
 

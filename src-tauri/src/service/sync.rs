@@ -4,10 +4,10 @@ use uuid::Uuid;
 
 use super::optional_text;
 use crate::error::AppResult;
-use crate::models::{BankConnection, BankConnectionStatus, BankProvider, TransactionSource};
+use crate::models::{BankConnection, BankConnectionStatus, BankProvider, TransactionOwnership, TransactionSource};
 use crate::providers::{BankChanges, BankTransaction, RemovedBankTransaction};
 use crate::service::dates::{days_apart, days_before, validated_date};
-use crate::store::{BankSyncTransaction, BankSyncUpdate, ImportedTransaction, MatchCandidate};
+use crate::store::{BankSyncTransaction, BankSyncUpdate, ImportedTransaction, MatchCandidate, StoredImport};
 
 const DEFAULT_DESCRIPTION: &str = "Bank transaction";
 const MATCH_DAYS: u64 = 3;
@@ -26,7 +26,7 @@ pub(super) struct PlannedSync {
 }
 
 pub(super) struct SyncSnapshot {
-    imported: Vec<ImportedTransaction>,
+    imported: Vec<StoredImport>,
     candidates: HashMap<String, Vec<MatchCandidate>>,
 }
 
@@ -49,21 +49,21 @@ enum Origin {
 struct PlannedRow<'a> {
     id: String,
     origin: Origin,
-    current: Option<&'a ImportedTransaction>,
+    current: Option<&'a StoredImport>,
     key: Option<RowKey>,
     imported: Option<ImportedTransaction>,
 }
 
 enum Located {
     Row(usize),
-    InAnotherAccount,
+    UserOwned,
     Missing,
 }
 
 struct SyncPlan<'a> {
     source: TransactionSource,
     feeds: HashMap<&'a str, Feed<'a>>,
-    known: HashMap<(&'a str, &'a str), &'a ImportedTransaction>,
+    known: HashMap<(&'a str, &'a str), &'a StoredImport>,
     candidates: &'a HashMap<String, Vec<MatchCandidate>>,
     rows: Vec<PlannedRow<'a>>,
     by_key: HashMap<RowKey, usize>,
@@ -111,12 +111,11 @@ fn imported(feed: Feed, id: &str, source: TransactionSource, transaction: BankTr
         amount_cents: transaction.amount_cents,
         status: transaction.status,
         source,
-        matched: false,
     }
 }
 
 impl<'a> SyncPlan<'a> {
-    fn plan_row(&mut self, id: String, origin: Origin, current: Option<&'a ImportedTransaction>) -> usize {
+    fn plan_row(&mut self, id: String, origin: Origin, current: Option<&'a StoredImport>) -> usize {
         self.planned.insert(id.clone());
         self.rows.push(PlannedRow {
             id,
@@ -144,10 +143,10 @@ impl<'a> SyncPlan<'a> {
         let Some(&current) = self.known.get(&(feed.bank_account_id, external_id)) else {
             return Located::Missing;
         };
-        if current.account_id != feed.account_id {
-            return Located::InAnotherAccount;
+        if !current.ownership.is_bank_owned() {
+            return Located::UserOwned;
         }
-        if self.planned.contains(&current.id) {
+        if self.planned.contains(&current.transaction.id) {
             return Located::Missing;
         }
 
@@ -156,13 +155,13 @@ impl<'a> SyncPlan<'a> {
         Located::Row(row)
     }
 
-    fn plan_existing(&mut self, current: &'a ImportedTransaction) -> usize {
-        let origin = if current.matched {
+    fn plan_existing(&mut self, current: &'a StoredImport) -> usize {
+        let origin = if current.ownership == TransactionOwnership::Matched {
             Origin::Matched
         } else {
             Origin::Imported
         };
-        self.plan_row(current.id.clone(), origin, Some(current))
+        self.plan_row(current.transaction.id.clone(), origin, Some(current))
     }
 
     fn locate_with_pending(&mut self, feed: Feed<'_>, transaction: &BankTransaction) -> Located {
@@ -173,7 +172,7 @@ impl<'a> SyncPlan<'a> {
 
         match &transaction.pending_external_id {
             Some(pending_id) => match self.locate(feed, pending_id) {
-                Located::InAnotherAccount => Located::Missing,
+                Located::UserOwned => Located::Missing,
                 located => located,
             },
             None => Located::Missing,
@@ -213,7 +212,7 @@ impl<'a> SyncPlan<'a> {
         }
 
         let row = match self.locate_with_pending(feed, &transaction) {
-            Located::InAnotherAccount => return Ok(()),
+            Located::UserOwned => return Ok(()),
             Located::Row(row) if transaction.amount_cents == 0 => {
                 self.rows[row].imported = None;
                 return Ok(());
@@ -243,7 +242,7 @@ impl<'a> SyncPlan<'a> {
         }
     }
 
-    fn remove_unreported(&mut self, imported: &'a [ImportedTransaction], oldest: &HashMap<&str, String>) {
+    fn remove_unreported(&mut self, imported: &'a [StoredImport], oldest: &HashMap<&str, String>) {
         let feeds: Vec<Feed<'a>> = self.feeds.values().copied().collect();
         for feed in feeds {
             let Some(oldest) = oldest.get(feed.bank_account_id) else {
@@ -251,8 +250,9 @@ impl<'a> SyncPlan<'a> {
             };
 
             for current in imported {
-                let in_feed = current.bank_account_id == feed.bank_account_id && current.account_id == feed.account_id;
-                if in_feed && current.date >= *oldest && !self.planned.contains(&current.id) {
+                let in_feed =
+                    current.ownership.is_bank_owned() && current.transaction.bank_account_id == feed.bank_account_id;
+                if in_feed && current.transaction.date >= *oldest && !self.planned.contains(&current.transaction.id) {
                     self.plan_existing(current);
                 }
             }
@@ -271,7 +271,10 @@ impl<'a> SyncPlan<'a> {
 
             let mut best: Option<(u64, &str, usize)> = None;
             for (freed, planned) in self.rows.iter().enumerate() {
-                let Some(current) = planned.current else {
+                let Some(StoredImport {
+                    transaction: current, ..
+                }) = planned.current
+                else {
                     continue;
                 };
                 let usable = planned.imported.is_none()
@@ -334,9 +337,7 @@ pub(super) async fn load_snapshot(
     let mut candidates = HashMap::new();
     for feed in feeds(connection).values() {
         let from = days_before(feed.import_from, MATCH_DAYS)?;
-        let found = sync
-            .list_match_candidates(feed.account_id, feed.bank_account_id, &from)
-            .await?;
+        let found = sync.list_match_candidates(feed.account_id, &from).await?;
         candidates.insert(feed.bank_account_id.to_string(), found);
     }
 
@@ -356,7 +357,10 @@ pub(super) fn plan_sync(
         known: snapshot
             .imported
             .iter()
-            .map(|row| ((row.bank_account_id.as_str(), row.external_id.as_str()), row))
+            .map(|stored| {
+                let row = &stored.transaction;
+                ((row.bank_account_id.as_str(), row.external_id.as_str()), stored)
+            })
             .collect(),
         candidates: &snapshot.candidates,
         rows: Vec::new(),
@@ -400,7 +404,8 @@ pub(super) fn plan_sync(
                 update.inserts.push(imported);
             }
             (Origin::New, None, _) => {}
-            (Origin::Imported, Some(imported), current) if current == Some(&imported) => {}
+            (Origin::Imported, Some(imported), current)
+                if current.is_some_and(|current| current.transaction == imported) => {}
             (Origin::Imported, Some(imported), _) => {
                 counts.updated += 1;
                 update.updates.push(imported);
@@ -413,7 +418,8 @@ pub(super) fn plan_sync(
                 counts.matched += 1;
                 update.links.push(imported);
             }
-            (Origin::Matched, Some(imported), Some(current)) if same_link(current, &imported) => {}
+            (Origin::Matched, Some(imported), Some(current))
+                if current.transaction.external_id == imported.external_id => {}
             (Origin::Matched, Some(imported), Some(_)) => {
                 counts.updated += 1;
                 update.links.push(imported);
@@ -428,16 +434,12 @@ pub(super) fn plan_sync(
     Ok(PlannedSync { update, counts })
 }
 
-fn same_link(current: &ImportedTransaction, imported: &ImportedTransaction) -> bool {
-    current.external_id == imported.external_id
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::{
         Account, AccountType, BankAccount, BankAccountKind, BankConnectionStatus, BankProvider, BudgetCategory,
-        CategoryKind, FinanceTransaction, PlaidEnvironment, TransactionSource, TransactionStatus,
+        CategoryKind, FinanceTransaction, PlaidEnvironment, TransactionOwnership, TransactionSource, TransactionStatus,
     };
     use crate::store::{
         AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, CategoryStore, SqliteStore,
@@ -700,7 +702,7 @@ mod tests {
                 source: TransactionSource::Manual,
                 transfer: true,
                 transfer_counterpart: None,
-                bank_linked: false,
+                ownership: TransactionOwnership::Manual,
             })
             .await
             .unwrap();
@@ -952,6 +954,18 @@ mod tests {
             .unwrap();
         let mut relinked = connection();
         relinked.accounts[0].account_id = Some("other".into());
+        store
+            .update_bank_links(&BankLinkUpdate {
+                links: vec![BankAccountLinks {
+                    bank_account_id: "checking".into(),
+                    expected_account_id: Some("mine".into()),
+                    account_id: Some("other".into()),
+                    import_from: Some(IMPORT_FROM.into()),
+                }],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
 
         let mut changed = bank_transaction("t1", "2026-12-05", -475);
         changed.description = "Changed".into();
@@ -994,7 +1008,7 @@ mod tests {
                 source: TransactionSource::Manual,
                 transfer: false,
                 transfer_counterpart: None,
-                bank_linked: false,
+                ownership: TransactionOwnership::Manual,
             })
             .await
             .unwrap();
@@ -1314,7 +1328,7 @@ mod tests {
                 source: TransactionSource::Plaid,
                 transfer: false,
                 transfer_counterpart: None,
-                bank_linked: false,
+                ownership: TransactionOwnership::Manual,
             })
             .await
             .unwrap();

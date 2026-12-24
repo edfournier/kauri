@@ -25,6 +25,21 @@ pub enum TransactionSource {
     Demo,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum TransactionOwnership {
+    Manual,
+    Imported,
+    Matched,
+    History,
+}
+
+impl TransactionOwnership {
+    pub fn is_bank_owned(self) -> bool {
+        matches!(self, Self::Imported | Self::Matched)
+    }
+}
+
 text_enum!(TransactionStatus {
     Posted => "posted",
     Pending => "pending",
@@ -33,6 +48,12 @@ text_enum!(TransactionSource {
     Manual => "manual",
     Plaid => "plaid",
     Demo => "demo",
+});
+text_enum!(TransactionOwnership {
+    Manual => "manual",
+    Imported => "imported",
+    Matched => "matched",
+    History => "history",
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -54,7 +75,7 @@ pub struct FinanceTransaction {
     pub transfer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer_counterpart: Option<TransferCounterpart>,
-    pub bank_linked: bool,
+    pub ownership: TransactionOwnership,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

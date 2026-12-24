@@ -390,7 +390,7 @@ impl BankConnectionStore for SqliteStore {
 mod tests {
     use super::*;
     use crate::store::{AccountRename, AccountStore, BankAccountLinks, TransactionStore};
-    use crate::{Account, AccountLink, AccountType, TransactionSource, TransactionStatus};
+    use crate::{Account, AccountLink, AccountType, TransactionOwnership, TransactionSource, TransactionStatus};
 
     fn bank_account(id: &str, connection_id: &str, kind: BankAccountKind) -> BankAccount {
         BankAccount {
@@ -750,7 +750,6 @@ mod tests {
             amount_cents: -450,
             status,
             source: TransactionSource::Plaid,
-            matched: false,
         }
     }
 
@@ -760,7 +759,7 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .map(|imported| (imported.external_id, imported.id))
+            .map(|stored| (stored.transaction.external_id, stored.transaction.id))
             .collect()
     }
 
@@ -917,7 +916,7 @@ mod tests {
                 source: TransactionSource::Manual,
                 transfer: false,
                 transfer_counterpart: None,
-                bank_linked: false,
+                ownership: TransactionOwnership::Manual,
             })
             .await
             .unwrap();
@@ -965,7 +964,7 @@ mod tests {
                 source: TransactionSource::Manual,
                 transfer: false,
                 transfer_counterpart: None,
-                bank_linked: false,
+                ownership: TransactionOwnership::Manual,
             })
             .await
             .unwrap();
@@ -987,5 +986,130 @@ mod tests {
                 ("posted-1".to_string(), "t1".to_string())
             ]
         );
+    }
+    fn entered(id: &str, source: TransactionSource) -> crate::FinanceTransaction {
+        crate::FinanceTransaction {
+            id: id.into(),
+            date: "2026-12-04".into(),
+            description: "Latte".into(),
+            merchant: None,
+            amount_cents: -450,
+            status: TransactionStatus::Posted,
+            category_id: None,
+            category_hint: None,
+            account_id: "mine".into(),
+            source,
+            transfer: false,
+            transfer_counterpart: None,
+            ownership: TransactionOwnership::Manual,
+        }
+    }
+
+    async fn with_every_ownership() -> SqliteStore {
+        let store = linked_checking().await;
+        for (id, source) in [
+            ("typed", TransactionSource::Manual),
+            ("demo", TransactionSource::Demo),
+            ("left", TransactionSource::Plaid),
+            ("matched", TransactionSource::Manual),
+            ("rematched", TransactionSource::Plaid),
+        ] {
+            store.insert_transaction(&entered(id, source)).await.unwrap();
+        }
+
+        let mut first = sync(None, "cursor-1");
+        first.inserts = vec![imported("imported", "external-1", TransactionStatus::Posted)];
+        first.links = vec![
+            imported("matched", "external-2", TransactionStatus::Posted),
+            imported("rematched", "external-3", TransactionStatus::Posted),
+        ];
+        store.apply_bank_sync(&first).await.unwrap();
+        store
+    }
+
+    async fn ownerships(store: &SqliteStore) -> Vec<(String, TransactionOwnership)> {
+        let mut ownerships: Vec<_> = store
+            .all_transactions()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|transaction| (transaction.id, transaction.ownership))
+            .collect();
+        ownerships.sort_by(|(id, _), (other, _)| id.cmp(other));
+        ownerships
+    }
+
+    fn expected(ownerships: [(&str, TransactionOwnership); 6]) -> Vec<(String, TransactionOwnership)> {
+        ownerships.map(|(id, ownership)| (id.to_string(), ownership)).to_vec()
+    }
+
+    #[tokio::test]
+    async fn ownership_follows_the_bank_link() {
+        use TransactionOwnership::{History, Imported, Manual, Matched};
+
+        let store = with_every_ownership().await;
+        let while_linked = expected([
+            ("demo", Manual),
+            ("imported", Imported),
+            ("left", History),
+            ("matched", Matched),
+            ("rematched", Matched),
+            ("typed", Manual),
+        ]);
+        let once_unlinked = expected([
+            ("demo", Manual),
+            ("imported", History),
+            ("left", History),
+            ("matched", Manual),
+            ("rematched", History),
+            ("typed", Manual),
+        ]);
+        assert_eq!(ownerships(&store).await, while_linked);
+
+        store
+            .update_bank_links(&BankLinkUpdate {
+                links: vec![unlinked("checking", "mine")],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ownerships(&store).await, once_unlinked);
+
+        store
+            .update_bank_links(&BankLinkUpdate {
+                links: vec![linked("checking", "mine")],
+                ..BankLinkUpdate::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ownerships(&store).await, while_linked);
+
+        store.delete_bank_connection("bank-1").await.unwrap();
+        assert_eq!(ownerships(&store).await, once_unlinked);
+    }
+
+    #[tokio::test]
+    async fn only_transactions_the_user_owns_can_be_changed_or_matched() {
+        let store = with_every_ownership().await;
+        let mut sync = store.begin_bank_sync().await.unwrap();
+        let candidates = sync.list_match_candidates("mine", "2026-12-01").await.unwrap();
+        drop(sync);
+
+        for transaction in store.all_transactions().await.unwrap() {
+            let user_owned = !transaction.ownership.is_bank_owned();
+            let id = &transaction.id;
+
+            assert_eq!(
+                candidates.iter().any(|candidate| candidate.id == *id),
+                user_owned,
+                "{id}"
+            );
+            assert_eq!(
+                store.update_transaction(&transaction, true).await.unwrap(),
+                user_owned,
+                "{id}"
+            );
+            assert_eq!(store.delete_transaction(id).await.unwrap(), user_owned, "{id}");
+        }
     }
 }

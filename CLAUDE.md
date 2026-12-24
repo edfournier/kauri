@@ -190,7 +190,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - SQLite, accessed through sqlx. `kauri.db` lives in the app data dir.
 - IDs are UUID text, money is integer cents (`i64`, exported to TS as `number`), and months are `YYYY-MM`.
-- All SQL passed to sqlx must be `&'static str` (sqlx rejects runtime-built SQL), so shared column lists use `macro_rules!` with `concat!`.
+- SQL follows one standard across the store.
+    - Every query is one complete, plain SQL string. Never build SQL with macros, `concat!`, `format!` or a query builder. Short queries go inline, and long or reused ones are a named `const` in the same file.
+    - Joins or derived values that several queries share go in a view, which queries read with `SELECT *` or the columns they need. Queries on plain tables write their columns out, even when two of them repeat the list.
+    - Rows with several columns map to a named `#[derive(FromRow)]` struct that is private to its store file, then convert to the domain type. Never use tuples.
+    - Values are always bound, never put into the SQL text.
+- `account_view`: each account with its bank link (connection, institution name and account number).
+- `transaction_view`: each transaction with the other side's account for a linked transfer, and its `ownership`, which is defined only here (see Transactions).
 - `categories`: user-defined budget categories, each `expense` or `income`. Names are unique per kind, case-insensitively.
 - `category_plans`: the planned amount per category per month (`month`, `category_id`), deleted with its category.
 - `accounts`: Kauri accounts (name and type: checking, savings, credit card, cash, other) that every transaction belongs to, manual or fed by a bank account.
@@ -213,10 +219,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Migrations
 
 - Migrations live in `src-tauri/migrations/`, are embedded with `sqlx::migrate!` and run when the store opens at startup (`store/sqlite/migrations.rs`).
-- Every schema change is a new numbered migration file (`002_add_notes.sql`, ...).
-- Never edit a migration that has been merged: sqlx stores each applied migration's checksum and refuses to start on a database where one has changed.
+- Kauri has no users yet, so a schema change edits `001_initial.sql` directly, and the local database is wiped with `mise run wipe-db`. sqlx stores each applied migration's checksum and refuses to start on a database where one has changed.
+    - Disconnect any banks in the app before wiping, because wiping leaves their Plaid Items active and their access tokens in the keyring.
+- From the first release on, every schema change is a new numbered migration file (`002_add_notes.sql`, ...), and a released migration is never edited.
 - Pending migrations run together in one transaction with foreign keys off. `PRAGMA foreign_key_check` must find no broken reference before it commits, and any failure rolls them all back, so a failed launch leaves the database as it was.
     - That lets a migration change a column the way SQLite requires, by rebuilding the table: create the new table, copy the rows, drop the old one, rename the new one.
+    - Drop the views that read the table first, and create them again after the rename.
     - With foreign keys on, dropping the old table would run its `ON DELETE` actions and delete or clear the rows that point at it.
 - Since they share that transaction, a migration can't run statements SQLite refuses inside one, such as `VACUUM`.
 - Before running migrations on a database that already has a schema, the store copies it to `kauri.db.backup` next to it with `VACUUM INTO`, replacing the previous backup.
@@ -321,8 +329,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Transactions have no type: the amount is signed (money in positive, money out negative, never zero), and any transaction can take any category.
 - A transaction is classified as uncategorized, a category or a transfer (`TransactionClassification`, used by `TransactionDetails` and `classify_transaction`).
 - `TransactionDetails` holds everything the user enters, for both `create_transaction` and `update_transaction`, which check it the same way.
-- A transaction whose bank account still feeds its account (reported as `bankLinked`) belongs to the bank: it can be categorized or marked as a transfer, but not edited or deleted. That covers imported rows and matched ones.
-- Any other transaction can be edited and deleted, including rows left from an unlinked bank account or a disconnected bank. The store's update and delete check the same rule, so a sync that matches the row first makes them fail instead of overwriting it.
+- Who owns a transaction is its `TransactionOwnership`. `transaction_view` derives it from the stored columns, and the store guards, the sync and the UI all use it instead of working it out themselves.
+    - `imported`: its bank account still feeds its account, and a sync created it.
+    - `matched`: its bank account still feeds its account, and the user already had it.
+    - `history`: a sync created it, but its bank account no longer feeds its account.
+    - `manual`: everything else, including demo rows and rows typed by hand whose match has ended.
+- The bank owns `imported` and `matched` transactions (`is_bank_owned` in Rust, `isBankOwned` in TypeScript). They can be categorized or marked as a transfer, but not edited or deleted.
+- The user owns `manual` and `history` transactions, which can be edited and deleted. The store's update and delete check the same rule, so a sync that matches the row first makes them fail instead of overwriting it.
 - Moving such a row to another account drops its bank account and `external_id`, so it never becomes bank-owned again.
 
 ### Transactions Page
@@ -381,7 +394,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - An update to a zero amount deletes an imported row.
     - A posted transaction whose `pending_external_id` matches an imported pending one replaces it in place.
 - **Matching**
-    - A new bank transaction that isn't imported yet is matched to a transaction in the same account that this bank account didn't import (entered by hand or left from an earlier link), with the same amount and dated at most 3 days apart. The closest date wins, then the lower ID, and each is used once.
+    - A new bank transaction that isn't imported yet is matched to a transaction the user owns in the same account (entered by hand or left from an earlier link), with the same amount and dated at most 3 days apart. The closest date wins, then the lower ID, and each is used once.
     - A matched row is flagged `matched` and stays the user's own. It keeps its source, date, description, merchant, amount, status and category, and only takes the bank account and the provider's `external_id`.
     - Later changes from the bank can move that `external_id`, for example a pending one becoming posted.
     - If the bank removes a matched row or sets its amount to zero, only the link is cleared, so it goes back to being a plain transaction of that account.

@@ -1,7 +1,7 @@
 import type { TransactionService } from "../../contexts/ServiceContext";
 import type { FinanceTransaction, TransactionClassification, TransactionDetails } from "../../gen/bindings";
 import type { TransactionFilters } from "../../domain/transactions";
-import { directionOf, matchesCategoryFilter, withClassification } from "../../domain/transactions";
+import { directionOf, isBankOwned, matchesCategoryFilter, withClassification } from "../../domain/transactions";
 import { accounts } from "./accounts";
 import { categories } from "./budget";
 
@@ -12,7 +12,7 @@ function exampleDate(day: number): string {
 
 const transferCandidateLimit = 20;
 
-type Example = Omit<FinanceTransaction, "transfer" | "bankLinked"> & { transfer?: boolean };
+type Example = Omit<FinanceTransaction, "transfer" | "ownership"> & { transfer?: boolean };
 
 function makeExamples(): FinanceTransaction[] {
     const examples: Example[] = [
@@ -166,7 +166,7 @@ function makeExamples(): FinanceTransaction[] {
             source: "demo",
         },
     ];
-    return examples.map((example) => ({ ...example, transfer: example.transfer ?? false, bankLinked: false }));
+    return examples.map((example) => ({ ...example, transfer: example.transfer ?? false, ownership: "manual" }));
 }
 
 function daysApart(first: string, second: string) {
@@ -238,7 +238,7 @@ export class StubTransactionService implements TransactionService {
 
         const { classification, ...details } = input;
         const transaction = withClassification(
-            { ...details, id: crypto.randomUUID(), source: "manual", transfer: false, bankLinked: false },
+            { ...details, id: crypto.randomUUID(), source: "manual", transfer: false, ownership: "manual" },
             classification,
         );
         this.transactions = [transaction, ...this.transactions];
@@ -248,7 +248,7 @@ export class StubTransactionService implements TransactionService {
     async updateTransaction(transactionId: string, input: TransactionDetails) {
         await pause();
         const current = this.find(transactionId);
-        if (current.bankLinked) {
+        if (isBankOwned(current)) {
             throw new Error(bankOwned);
         }
         checkDetails(input);
@@ -268,7 +268,7 @@ export class StubTransactionService implements TransactionService {
     async deleteTransaction(transactionId: string) {
         await pause();
         const transaction = this.find(transactionId);
-        if (transaction.bankLinked) {
+        if (isBankOwned(transaction)) {
             throw new Error(bankOwned);
         }
 

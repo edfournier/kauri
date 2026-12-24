@@ -106,12 +106,15 @@ SELECT
     t.source,
     t.bank_account_id,
     t.external_id,
-    t.matched,
     t.transfer,
     t.transfer_counterpart_id,
     p.account_id AS transfer_counterpart_account_id,
-    EXISTS (
-        SELECT 1 FROM bank_accounts b WHERE b.id = t.bank_account_id AND b.account_id = t.account_id
-    ) AS bank_linked
+    CASE
+        WHEN b.id IS NOT NULL AND t.matched = 1 THEN 'matched'
+        WHEN b.id IS NOT NULL THEN 'imported'
+        WHEN t.source IN ('manual', 'demo') THEN 'manual'
+        ELSE 'history'
+    END AS ownership
 FROM transactions t
-LEFT JOIN transactions p ON p.id = t.transfer_counterpart_id;
+LEFT JOIN transactions p ON p.id = t.transfer_counterpart_id
+LEFT JOIN bank_accounts b ON b.id = t.bank_account_id AND b.account_id = t.account_id;
