@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-
-use sqlx::SqliteConnection;
+use sqlx::{FromRow, SqliteConnection};
 
 use super::bank_sync::SqliteBankSync;
 use super::{parsed, SqliteStore};
@@ -12,45 +11,40 @@ use crate::{
     BankProviderKind, PlaidEnvironment,
 };
 
-macro_rules! connection_columns {
-    () => {
-        "id, provider, external_id, plaid_environment, institution_id, institution_name, status, created_at, last_synced_at"
-    };
-}
+const LIST_CONNECTIONS_SQL: &str =
+    "SELECT id, provider, external_id, plaid_environment, institution_id, institution_name, status, created_at,
+            last_synced_at
+     FROM bank_connections
+     ORDER BY created_at, rowid";
 
-macro_rules! account_columns {
-    () => {
-        "id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code, import_from"
-    };
-}
+const LIST_ACCOUNTS_SQL: &str =
+    "SELECT id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code,
+            import_from
+     FROM bank_accounts
+     ORDER BY rowid";
 
-const LIST_CONNECTIONS_SQL: &str = concat!(
-    "SELECT ",
-    connection_columns!(),
-    " FROM bank_connections ORDER BY created_at, rowid"
-);
+const GET_CONNECTION_SQL: &str =
+    "SELECT id, provider, external_id, plaid_environment, institution_id, institution_name, status, created_at,
+            last_synced_at
+     FROM bank_connections
+     WHERE id = ?1";
 
-const LIST_ACCOUNTS_SQL: &str = concat!("SELECT ", account_columns!(), " FROM bank_accounts ORDER BY rowid");
+const GET_ACCOUNTS_SQL: &str =
+    "SELECT id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code,
+            import_from
+     FROM bank_accounts
+     WHERE connection_id = ?1
+     ORDER BY rowid";
 
-const GET_CONNECTION_SQL: &str = concat!("SELECT ", connection_columns!(), " FROM bank_connections WHERE id = ?1");
+const INSERT_CONNECTION_SQL: &str = "INSERT INTO bank_connections
+     (id, provider, external_id, plaid_environment, institution_id, institution_name, status, created_at,
+      last_synced_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
 
-const GET_ACCOUNTS_SQL: &str = concat!(
-    "SELECT ",
-    account_columns!(),
-    " FROM bank_accounts WHERE connection_id = ?1 ORDER BY rowid"
-);
-
-const INSERT_CONNECTION_SQL: &str = concat!(
-    "INSERT INTO bank_connections (",
-    connection_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
-);
-
-const INSERT_ACCOUNT_SQL: &str = concat!(
-    "INSERT INTO bank_accounts (",
-    account_columns!(),
-    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
-);
+const INSERT_ACCOUNT_SQL: &str = "INSERT INTO bank_accounts
+     (id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code,
+      import_from)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
 
 const UPDATE_IMPORTED_SQL: &str = "UPDATE transactions
      SET bank_account_id = ?1, external_id = ?2, date = ?3, description = ?4, merchant = ?5,
@@ -74,30 +68,32 @@ const FINISH_SYNC_SQL: &str = "UPDATE bank_connections
      SET sync_cursor = ?1, last_synced_at = ?2, status = ?3
      WHERE id = ?4 AND sync_cursor IS ?5";
 
-type ConnectionRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    String,
-    String,
-    Option<String>,
-);
+#[derive(FromRow)]
+struct ConnectionRow {
+    id: String,
+    provider: String,
+    external_id: String,
+    plaid_environment: Option<String>,
+    institution_id: Option<String>,
+    institution_name: Option<String>,
+    status: String,
+    created_at: String,
+    last_synced_at: Option<String>,
+}
 
-type AccountRow = (
-    String,
-    String,
-    Option<String>,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    Option<String>,
-    Option<String>,
-);
+#[derive(FromRow)]
+struct AccountRow {
+    id: String,
+    connection_id: String,
+    account_id: Option<String>,
+    external_id: String,
+    name: String,
+    official_name: Option<String>,
+    mask: Option<String>,
+    kind: String,
+    iso_currency_code: Option<String>,
+    import_from: Option<String>,
+}
 
 fn provider(name: &str, plaid_environment: Option<&str>) -> AppResult<BankProvider> {
     match parsed(name, BankProviderKind::parse, "provider")? {
@@ -117,46 +113,31 @@ fn plaid_environment(provider: BankProvider) -> Option<&'static str> {
 }
 
 fn connection(row: ConnectionRow, accounts: Vec<BankAccount>) -> AppResult<BankConnection> {
-    let (
-        id,
-        provider_name,
-        external_id,
-        plaid_environment,
-        institution_id,
-        institution_name,
-        status,
-        created_at,
-        last_synced_at,
-    ) = row;
-
     Ok(BankConnection {
-        id,
-        provider: provider(&provider_name, plaid_environment.as_deref())?,
-        external_id,
-        institution_id,
-        institution_name,
-        status: parsed(&status, BankConnectionStatus::parse, "status")?,
-        created_at,
-        last_synced_at,
+        id: row.id,
+        provider: provider(&row.provider, row.plaid_environment.as_deref())?,
+        external_id: row.external_id,
+        institution_id: row.institution_id,
+        institution_name: row.institution_name,
+        status: parsed(&row.status, BankConnectionStatus::parse, "status")?,
+        created_at: row.created_at,
+        last_synced_at: row.last_synced_at,
         accounts,
     })
 }
 
 fn account(row: AccountRow) -> AppResult<BankAccount> {
-    let (id, connection_id, account_id, external_id, name, official_name, mask, kind, iso_currency_code, import_from) =
-        row;
-
     Ok(BankAccount {
-        id,
-        connection_id,
-        account_id,
-        external_id,
-        name,
-        official_name,
-        mask,
-        kind: parsed(&kind, BankAccountKind::parse, "kind")?,
-        iso_currency_code,
-        import_from,
+        id: row.id,
+        connection_id: row.connection_id,
+        account_id: row.account_id,
+        external_id: row.external_id,
+        name: row.name,
+        official_name: row.official_name,
+        mask: row.mask,
+        kind: parsed(&row.kind, BankAccountKind::parse, "kind")?,
+        iso_currency_code: row.iso_currency_code,
+        import_from: row.import_from,
     })
 }
 
@@ -282,7 +263,7 @@ impl BankConnectionStore for SqliteStore {
         connection_rows
             .into_iter()
             .map(|row| {
-                let accounts = accounts_by_connection.remove(&row.0).unwrap_or_default();
+                let accounts = accounts_by_connection.remove(&row.id).unwrap_or_default();
                 connection(row, accounts)
             })
             .collect()

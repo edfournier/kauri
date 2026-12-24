@@ -78,3 +78,40 @@ CREATE TABLE bank_accounts (
     import_from TEXT,
     UNIQUE (connection_id, external_id)
 );
+
+CREATE VIEW account_view AS
+SELECT
+    a.id,
+    a.name,
+    a.account_type,
+    b.connection_id,
+    c.institution_name,
+    b.mask
+FROM accounts a
+LEFT JOIN bank_accounts b ON b.account_id = a.id
+LEFT JOIN bank_connections c ON c.id = b.connection_id;
+
+CREATE VIEW transaction_view AS
+SELECT
+    t.rowid AS entry_order,
+    t.id,
+    t.date,
+    t.description,
+    t.merchant,
+    t.amount_cents,
+    t.status,
+    t.category_id,
+    t.category_hint,
+    t.account_id,
+    t.source,
+    t.bank_account_id,
+    t.external_id,
+    t.matched,
+    t.transfer,
+    t.transfer_counterpart_id,
+    p.account_id AS transfer_counterpart_account_id,
+    EXISTS (
+        SELECT 1 FROM bank_accounts b WHERE b.id = t.bank_account_id AND b.account_id = t.account_id
+    ) AS bank_linked
+FROM transactions t
+LEFT JOIN transactions p ON p.id = t.transfer_counterpart_id;

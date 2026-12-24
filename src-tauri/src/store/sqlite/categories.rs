@@ -1,16 +1,22 @@
 use async_trait::async_trait;
+use sqlx::FromRow;
 
 use super::{parsed, SqliteStore};
 use crate::store::CategoryStore;
 use crate::{AppResult, BudgetCategory, CategoryKind};
 
-type CategoryRow = (String, String, String);
+#[derive(FromRow)]
+struct CategoryRow {
+    id: String,
+    name: String,
+    kind: String,
+}
 
-fn category((id, name, kind): CategoryRow) -> AppResult<BudgetCategory> {
+fn category(row: CategoryRow) -> AppResult<BudgetCategory> {
     Ok(BudgetCategory {
-        id,
-        name,
-        kind: parsed(&kind, CategoryKind::parse, "kind")?,
+        id: row.id,
+        name: row.name,
+        kind: parsed(&row.kind, CategoryKind::parse, "kind")?,
     })
 }
 

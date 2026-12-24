@@ -193,7 +193,8 @@ mod tests {
         seed(&mut connection).await;
 
         let migrator = with_extra(
-            "CREATE TABLE accounts_new (
+            "DROP VIEW account_view;
+             CREATE TABLE accounts_new (
                  id TEXT PRIMARY KEY NOT NULL,
                  name TEXT NOT NULL COLLATE NOCASE,
                  account_type TEXT NOT NULL,
@@ -201,7 +202,8 @@ mod tests {
              );
              INSERT INTO accounts_new (id, name, account_type) SELECT id, name, account_type FROM accounts;
              DROP TABLE accounts;
-             ALTER TABLE accounts_new RENAME TO accounts;",
+             ALTER TABLE accounts_new RENAME TO accounts;
+             CREATE VIEW account_view AS SELECT id, name, account_type, notes FROM accounts;",
         );
         run(&mut connection, &migrator, None).await.unwrap();
 
