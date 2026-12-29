@@ -59,7 +59,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run lint` / `npm run format:check` (`mise run check` runs both) / `npm run format` (`mise run format` also runs `cargo fmt`)
 - `mise run bindings`: regenerate `src/gen/bindings.ts` from Rust (also happens on every debug app start)
 - `mise run test` (or `cargo test --manifest-path src-tauri/Cargo.toml`): Rust service and store tests (in-memory SQLite)
-- `mise run wipe-db`: delete the local database (see Migrations)
 - `npm run tauri build` (or `mise run build`): production desktop bundle
 
 ### Code Conventions
@@ -221,16 +220,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Migrations
 
 - Migrations live in `src-tauri/migrations/`, are embedded with `sqlx::migrate!` and run when the store opens at startup (`store/sqlite/migrations.rs`).
-- Kauri has no users yet, so a schema change edits `001_initial.sql` directly, and the local database is wiped with `mise run wipe-db`. sqlx stores each applied migration's checksum and refuses to start on a database where one has changed.
-    - Disconnect any banks in the app before wiping, because wiping leaves their Plaid Items active and their access tokens in the keyring.
-- From the first release on, every schema change is a new numbered migration file (`002_add_notes.sql`, ...), and a released migration is never edited.
+- **Never wipe the database or the secrets in the keyring**, and never ask the user to as part of a change. They hold real data and the access tokens of connected banks.
+    - Losing an access token loses its bank connection for good: the Plaid Item stays active, but Kauri can't sync or remove it. Connecting the bank again uses another of the few connections a Plaid Trial plan allows, and removing an Item doesn't give one back.
+    - The database and the keyring belong together. A connection's token is stored under its ID in the database, so losing either one loses the connection.
+- Every schema change is a new numbered migration file (`002_add_notes.sql`, ...) that keeps the existing data. Never edit a migration that is on `main`, including `001_initial.sql`: sqlx stores each applied migration's checksum and refuses to start on a database where one has changed.
+- The same goes for secrets: a change to how they are named or stored must move the saved ones.
 - Pending migrations run together in one transaction with foreign keys off. `PRAGMA foreign_key_check` must find no broken reference before it commits, and any failure rolls them all back, so a failed launch leaves the database as it was.
     - That lets a migration change a column the way SQLite requires, by rebuilding the table: create the new table, copy the rows, drop the old one, rename the new one.
     - Drop the views that read the table first, and create them again after the rename.
     - With foreign keys on, dropping the old table would run its `ON DELETE` actions and delete or clear the rows that point at it.
 - Since they share that transaction, a migration can't run statements SQLite refuses inside one, such as `VACUUM`.
 - Before running migrations on a database that already has a schema, the store copies it to `kauri.db.backup` next to it with `VACUUM INTO`, replacing the previous backup.
-- `mise run wipe-db` resets local data by deleting `kauri.db` and its `-wal`/`-shm` files from the app data dir, so the next start recreates it. Check the app isn't running first. It leaves `kauri.db.backup` in place.
 
 ### Secrets and Settings
 
