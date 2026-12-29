@@ -1,27 +1,33 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 
 use super::api::{PlaidBalances, TransactionsUpdateStatus};
 use super::credentials::secret_setting;
 use super::PlaidSettingRules;
 use super::{
-    LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidResult,
-    PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
+    LinkAddedItem, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials,
+    PlaidError, PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
 };
 use crate::models::{PlaidEnvironment, SettingChange, SettingId};
 use crate::secrets::{KeyringSecretStore, Secret};
 use crate::service::SettingsService;
 use crate::settings::SettingStorage;
 
-#[derive(Default)]
+type LinkSessions = Box<dyn Fn() -> Vec<LinkSession> + Send>;
+
 pub struct FakePlaidApi {
+    pub link_lifetime_seconds: AtomicI64,
     pub rejects_keys: AtomicBool,
     pub verified_country_codes: Mutex<Vec<Vec<String>>>,
     pub link_requests: Mutex<Vec<(String, LinkTokenRequest)>>,
+    pub link_sessions: Mutex<Option<LinkSessions>>,
+    pub link_checks: Mutex<Vec<PlaidEnvironment>>,
+    pub link_check_fails: AtomicBool,
     pub exchanged_public_tokens: Mutex<Vec<String>>,
     pub reuses_item: AtomicBool,
     pub accounts_fail: AtomicBool,
@@ -33,7 +39,34 @@ pub struct FakePlaidApi {
     pub during_sync: Mutex<VecDeque<BoxFuture<'static, ()>>>,
 }
 
+impl Default for FakePlaidApi {
+    fn default() -> Self {
+        Self {
+            link_lifetime_seconds: AtomicI64::new(1800),
+            rejects_keys: Default::default(),
+            verified_country_codes: Default::default(),
+            link_requests: Default::default(),
+            link_sessions: Default::default(),
+            link_checks: Default::default(),
+            link_check_fails: Default::default(),
+            exchanged_public_tokens: Default::default(),
+            reuses_item: Default::default(),
+            accounts_fail: Default::default(),
+            removed_access_tokens: Default::default(),
+            remove_finds_no_item: Default::default(),
+            remove_unreachable: Default::default(),
+            sync_pages: Default::default(),
+            sync_calls: Default::default(),
+            during_sync: Default::default(),
+        }
+    }
+}
+
 impl FakePlaidApi {
+    pub fn set_link_sessions(&self, sessions: impl Fn() -> Vec<LinkSession> + Send + 'static) {
+        *self.link_sessions.lock().unwrap() = Some(Box::new(sessions));
+    }
+
     pub fn queue_sync(&self, access_token: &str, page: PlaidResult<TransactionsSyncPage>) {
         self.sync_pages
             .lock()
@@ -55,6 +88,22 @@ impl FakePlaidApi {
             .filter(|(token, _)| token == access_token)
             .map(|(_, cursor)| cursor.clone())
             .collect()
+    }
+}
+
+pub fn link_session(ended: bool, added_item: Option<LinkAddedItem>) -> LinkSession {
+    LinkSession {
+        ended,
+        error: None,
+        added_item,
+    }
+}
+
+pub fn added_item(public_token: &str) -> LinkAddedItem {
+    LinkAddedItem {
+        public_token: Secret::new(public_token),
+        institution_id: Some("ins_109508".into()),
+        institution_name: Some("  First Platypus Bank ".into()),
     }
 }
 
@@ -193,10 +242,28 @@ impl PlaidApi for FakePlaidApi {
             .unwrap()
             .push((credentials.client_id.clone(), request.clone()));
 
+        let link_token = format!("link-{}-token", credentials.environment.as_str());
         Ok(LinkToken {
-            link_token: format!("link-{}-token", credentials.environment.as_str()),
-            expiration: "2026-12-07T02:00:00Z".into(),
+            hosted_link_url: format!("https://secure.plaid.test/{link_token}"),
+            link_token: Secret::new(link_token),
+            expiration: Utc::now() + TimeDelta::seconds(self.link_lifetime_seconds.load(Ordering::SeqCst)),
         })
+    }
+
+    async fn get_link_sessions(
+        &self,
+        credentials: &PlaidCredentials,
+        _link_token: &Secret,
+    ) -> PlaidResult<Vec<LinkSession>> {
+        self.link_checks.lock().unwrap().push(credentials.environment);
+        tokio::task::yield_now().await;
+
+        if self.link_check_fails.load(Ordering::SeqCst) {
+            return Err(PlaidError::Transport("connection reset".into()));
+        }
+
+        let sessions = self.link_sessions.lock().unwrap();
+        Ok(sessions.as_ref().map(|sessions| sessions()).unwrap_or_default())
     }
 
     async fn exchange_public_token(

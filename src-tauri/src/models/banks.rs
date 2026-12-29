@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::{text_enum, AccountType, PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken};
+use super::{text_enum, AccountType, PlaidEnvironment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -39,24 +39,14 @@ impl BankProvider {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(tag = "provider", content = "link", rename_all = "camelCase")]
-pub enum BankLinkStart {
-    Plaid(PlaidLinkToken),
-}
-
-#[derive(Clone, Deserialize, Type)]
-#[serde(tag = "provider", content = "link", rename_all = "camelCase")]
-pub enum BankLinkResult {
-    Plaid(PlaidLinkSuccess),
-}
-
-impl BankLinkResult {
-    pub fn kind(&self) -> BankProviderKind {
-        match self {
-            Self::Plaid(_) => BankProviderKind::Plaid,
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum BankLinkProgress {
+    Waiting,
+    Connected { connection: BankConnection },
+    Canceled,
+    Expired,
+    Failed { message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

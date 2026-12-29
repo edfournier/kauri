@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials, PlaidError, PlaidProduct,
-    PlaidResult, PublicTokenExchange, TransactionsSyncPage,
+    LinkAddedItem, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials,
+    PlaidError, PlaidProduct, PlaidResult, PublicTokenExchange, TransactionsSyncPage,
 };
 use crate::models::PlaidEnvironment;
 use crate::secrets::Secret;
@@ -35,7 +36,11 @@ struct LinkTokenBody<'a> {
     user: LinkTokenUser<'a>,
     products: &'a [PlaidProduct],
     transactions: LinkTokenTransactions,
+    hosted_link: HostedLinkOptions,
 }
+
+#[derive(Serialize)]
+struct HostedLinkOptions {}
 
 #[derive(Serialize)]
 struct LinkTokenUser<'a> {
@@ -45,6 +50,11 @@ struct LinkTokenUser<'a> {
 #[derive(Serialize)]
 struct LinkTokenTransactions {
     days_requested: u16,
+}
+
+#[derive(Serialize)]
+struct LinkTokenGetBody<'a> {
+    link_token: &'a str,
 }
 
 #[derive(Serialize)]
@@ -63,6 +73,96 @@ struct TransactionsSyncBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cursor: Option<&'a str>,
     count: u16,
+}
+
+#[derive(Deserialize)]
+struct LinkTokenResponse {
+    link_token: String,
+    expiration: DateTime<Utc>,
+    hosted_link_url: String,
+}
+
+#[derive(Deserialize)]
+struct LinkTokenGetResponse {
+    link_sessions: Option<Vec<LinkSessionResponse>>,
+}
+
+#[derive(Deserialize)]
+struct LinkSessionResponse {
+    finished_at: Option<String>,
+    exit: Option<LinkExitResponse>,
+    results: Option<LinkResultsResponse>,
+}
+
+#[derive(Deserialize)]
+struct LinkExitResponse {
+    error: Option<LinkErrorResponse>,
+}
+
+#[derive(Deserialize)]
+struct LinkErrorResponse {
+    display_message: Option<String>,
+    error_message: Option<String>,
+}
+
+impl LinkErrorResponse {
+    fn into_message(self) -> Option<String> {
+        [self.display_message, self.error_message]
+            .into_iter()
+            .flatten()
+            .find(|message| !message.trim().is_empty())
+    }
+}
+
+#[derive(Deserialize)]
+struct LinkResultsResponse {
+    item_add_results: Option<Vec<ItemAddResponse>>,
+}
+
+#[derive(Deserialize)]
+struct ItemAddResponse {
+    public_token: String,
+    institution: Option<LinkInstitutionResponse>,
+}
+
+#[derive(Deserialize)]
+struct LinkInstitutionResponse {
+    institution_id: Option<String>,
+    name: Option<String>,
+}
+
+impl From<LinkSessionResponse> for LinkSession {
+    fn from(session: LinkSessionResponse) -> Self {
+        let added_item = session
+            .results
+            .and_then(|results| results.item_add_results)
+            .and_then(|items| items.into_iter().next())
+            .map(LinkAddedItem::from);
+
+        Self {
+            ended: session.finished_at.is_some() || session.exit.is_some(),
+            error: session
+                .exit
+                .and_then(|exit| exit.error)
+                .and_then(LinkErrorResponse::into_message),
+            added_item,
+        }
+    }
+}
+
+impl From<ItemAddResponse> for LinkAddedItem {
+    fn from(item: ItemAddResponse) -> Self {
+        let (institution_id, institution_name) = item
+            .institution
+            .map(|institution| (institution.institution_id, institution.name))
+            .unwrap_or_default();
+
+        Self {
+            public_token: Secret::new(item.public_token),
+            institution_id,
+            institution_name,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -169,9 +269,31 @@ impl PlaidApi for HttpPlaidClient {
             transactions: LinkTokenTransactions {
                 days_requested: request.transactions_days_requested,
             },
+            hosted_link: HostedLinkOptions {},
         };
 
-        self.post(credentials, "/link/token/create", &body).await
+        let response: LinkTokenResponse = self.post(credentials, "/link/token/create", &body).await?;
+
+        Ok(LinkToken {
+            link_token: Secret::new(response.link_token),
+            expiration: response.expiration,
+            hosted_link_url: response.hosted_link_url,
+        })
+    }
+
+    async fn get_link_sessions(
+        &self,
+        credentials: &PlaidCredentials,
+        link_token: &Secret,
+    ) -> PlaidResult<Vec<LinkSession>> {
+        let body = LinkTokenGetBody {
+            link_token: link_token.expose(),
+        };
+
+        let response: LinkTokenGetResponse = self.post(credentials, "/link/token/get", &body).await?;
+
+        let sessions = response.link_sessions.unwrap_or_default();
+        Ok(sessions.into_iter().map(LinkSession::from).collect())
     }
 
     async fn exchange_public_token(
@@ -355,11 +477,13 @@ mod tests {
                 "country_codes": ["US"],
                 "user": { "client_user_id": "local" },
                 "products": ["transactions"],
-                "transactions": { "days_requested": 730 }
+                "transactions": { "days_requested": 730 },
+                "hosted_link": {}
             }),
             ok(json!({
                 "link_token": "link-sandbox-123",
                 "expiration": "2026-12-07T02:00:00Z",
+                "hosted_link_url": "https://secure.plaid.com/hl/abc",
                 "request_id": "req"
             })),
         )
@@ -377,8 +501,95 @@ mod tests {
 
         let token = client.create_link_token(&credentials(), &request).await.unwrap();
 
-        assert_eq!(token.link_token, "link-sandbox-123");
-        assert_eq!(token.expiration, "2026-12-07T02:00:00Z");
+        assert_eq!(token.link_token.expose(), "link-sandbox-123");
+        assert_eq!(token.expiration.to_rfc3339(), "2026-12-07T02:00:00+00:00");
+        assert_eq!(token.hosted_link_url, "https://secure.plaid.com/hl/abc");
+    }
+
+    #[tokio::test]
+    async fn reads_link_sessions() {
+        let server = respond(
+            "/link/token/get",
+            json!({ "link_token": "link-sandbox-123" }),
+            ok(json!({
+                "link_token": "link-sandbox-123",
+                "link_sessions": [
+                    { "link_session_id": "open", "started_at": "2026-12-07T01:00:00Z", "finished_at": null },
+                    {
+                        "link_session_id": "exited",
+                        "finished_at": "2026-12-07T01:05:00Z",
+                        "exit": { "error": null, "metadata": { "status": "requires_credentials" } },
+                        "results": { "item_add_results": [] }
+                    },
+                    {
+                        "link_session_id": "failed",
+                        "finished_at": "2026-12-07T01:07:00Z",
+                        "exit": {
+                            "error": {
+                                "error_type": "INSTITUTION_ERROR",
+                                "error_code": "INSTITUTION_DOWN",
+                                "error_message": "this institution is not currently responding",
+                                "display_message": ""
+                            },
+                            "metadata": {}
+                        }
+                    },
+                    {
+                        "link_session_id": "added",
+                        "finished_at": "2026-12-07T01:10:00Z",
+                        "exit": null,
+                        "results": {
+                            "item_add_results": [{
+                                "public_token": "public-sandbox-1",
+                                "accounts": [],
+                                "institution": { "institution_id": "ins_1", "name": "First Platypus Bank" }
+                            }]
+                        }
+                    }
+                ],
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let sessions = client
+            .get_link_sessions(&credentials(), &Secret::new("link-sandbox-123"))
+            .await
+            .unwrap();
+
+        let ended: Vec<_> = sessions.iter().map(|session| session.ended).collect();
+        assert_eq!(ended, [false, true, true, true]);
+        assert!(sessions[..3].iter().all(|session| session.added_item.is_none()));
+
+        let errors: Vec<_> = sessions.iter().map(|session| session.error.as_deref()).collect();
+        assert_eq!(
+            errors,
+            [None, None, Some("this institution is not currently responding"), None]
+        );
+
+        let item = sessions[3].added_item.as_ref().unwrap();
+        assert_eq!(item.public_token.expose(), "public-sandbox-1");
+        assert_eq!(item.institution_id.as_deref(), Some("ins_1"));
+        assert_eq!(item.institution_name.as_deref(), Some("First Platypus Bank"));
+    }
+
+    #[tokio::test]
+    async fn a_link_nobody_opened_has_no_sessions() {
+        let server = respond(
+            "/link/token/get",
+            json!({ "link_token": "link-sandbox-123" }),
+            ok(json!({ "link_token": "link-sandbox-123", "request_id": "req" })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let sessions = client
+            .get_link_sessions(&credentials(), &Secret::new("link-sandbox-123"))
+            .await
+            .unwrap();
+
+        assert!(sessions.is_empty());
     }
 
     #[tokio::test]

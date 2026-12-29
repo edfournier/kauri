@@ -8,6 +8,7 @@ import { LoadError } from "../../components/ui/LoadError";
 import { failedLoad } from "../../components/ui/failed-load";
 import { Page } from "../../components/ui/Page";
 import { Skeleton } from "../../components/ui/Skeleton";
+import { bankName } from "../../domain/banks";
 import { plaidConfigured } from "../../domain/settings";
 import { counted } from "../../domain/text";
 import type { Account, AccountDetails, BankAccountChanges, BankConnection } from "../../gen/bindings";
@@ -20,15 +21,12 @@ import { AccountList } from "./AccountList";
 import { AddAccountMethodDialog } from "./AddAccountMethodDialog";
 import { BankAccountPicker } from "./BankAccountPicker";
 import { BankGroup } from "./BankGroup";
+import { BankLinkDialog } from "./BankLinkDialog";
 import { useConnectBank } from "../../hooks/use-connect-bank";
 
 type Editing = { mode: "add" } | { mode: "edit"; account: Account };
 
 type Picking = { connection: BankConnection; afterConnect: boolean };
-
-function bankName(connection: BankConnection) {
-    return connection.institutionName ?? "your bank";
-}
 
 export function AccountsPage() {
     const accounts = useAccounts();
@@ -127,7 +125,7 @@ export function AccountsPage() {
             description="The accounts your transactions come from."
             actions={
                 <Button variant="primary" icon={Plus} onClick={startAdding} disabled={connectBank.busy}>
-                    {connectBank.connecting ? "Connecting…" : "Add account"}
+                    Add account
                 </Button>
             }
         >
@@ -217,6 +215,14 @@ export function AccountsPage() {
                     saving={saveMutation.isPending}
                     onClose={() => setEditing(undefined)}
                     onSave={save}
+                />
+            )}
+
+            {connectBank.waiting && (
+                <BankLinkDialog
+                    canceling={connectBank.canceling}
+                    onReopen={connectBank.reopen}
+                    onCancel={connectBank.cancel}
                 />
             )}
 

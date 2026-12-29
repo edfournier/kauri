@@ -1,5 +1,5 @@
 import type { BankService } from "../../contexts/ServiceContext";
-import type { BankAccountChanges, PlaidLinkSuccess } from "../../gen/bindings";
+import type { BankAccountChanges, BankProviderKind } from "../../gen/bindings";
 import { commands } from "../../gen/bindings";
 import { call } from "./invoke";
 
@@ -8,12 +8,20 @@ export class TauriBankService implements BankService {
         return call(commands.listBankConnections());
     }
 
-    createLinkToken() {
-        return call(commands.createPlaidLinkToken());
+    startLink(provider: BankProviderKind) {
+        return call(commands.startBankLink(provider));
     }
 
-    connectPlaidBank(link: PlaidLinkSuccess) {
-        return call(commands.connectPlaidBank(link));
+    async openLink(linkId: string) {
+        await call(commands.openBankLink(linkId));
+    }
+
+    checkLink(linkId: string) {
+        return call(commands.checkBankLink(linkId));
+    }
+
+    cancelLink(linkId: string) {
+        return call(commands.cancelBankLink(linkId));
     }
 
     updateBankAccounts(connectionId: string, changes: BankAccountChanges) {

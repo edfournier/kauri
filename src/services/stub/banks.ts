@@ -5,9 +5,9 @@ import type {
     BankAccountChanges,
     BankConnection,
     BankDisconnection,
+    BankLinkProgress,
     BankSyncResult,
-    PlaidLinkSuccess,
-    PlaidLinkToken,
+    PlaidEnvironment,
 } from "../../gen/bindings";
 import { canBecomeAccount } from "../../domain/accounts";
 import { accounts, sortByName } from "./accounts";
@@ -51,8 +51,13 @@ const demoBank: BankConnection = {
     ],
 };
 
+type DemoLink = { environment: PlaidEnvironment; checks: number };
+
+const CHECKS_BEFORE_CONNECTING = 2;
+
 export class StubBankService implements BankService {
     private connections: BankConnection[] = [demoBank];
+    private links = new Map<string, DemoLink>();
 
     constructor(private readonly settings: StubSettingsService) {}
 
@@ -64,27 +69,46 @@ export class StubBankService implements BankService {
         }));
     }
 
-    async createLinkToken(): Promise<PlaidLinkToken> {
+    async startLink(): Promise<string> {
         await pause();
-        this.requireEnvironment();
-
-        throw new Error("Connecting a bank needs the Kauri desktop app.");
+        const id = crypto.randomUUID();
+        this.links.set(id, { environment: this.requireEnvironment(), checks: 0 });
+        return id;
     }
 
-    async connectPlaidBank(link: PlaidLinkSuccess): Promise<BankConnection> {
+    async openLink(): Promise<void> {
         await pause();
-        const environment = this.requireEnvironment();
-        if (!link.publicToken.trim()) {
-            throw new Error("Plaid didn't finish connecting the bank. Try connecting again.");
+    }
+
+    async checkLink(linkId: string): Promise<BankLinkProgress> {
+        await pause();
+        const link = this.links.get(linkId);
+        if (!link) {
+            return { status: "expired" };
         }
 
+        link.checks += 1;
+        if (link.checks <= CHECKS_BEFORE_CONNECTING) {
+            return { status: "waiting" };
+        }
+
+        this.links.delete(linkId);
+        return { status: "connected", connection: this.connectDemoBank(link.environment) };
+    }
+
+    async cancelLink(linkId: string): Promise<BankLinkProgress> {
+        await pause();
+        this.links.delete(linkId);
+        return { status: "canceled" };
+    }
+
+    private connectDemoBank(environment: PlaidEnvironment): BankConnection {
         const id = crypto.randomUUID();
         const connection: BankConnection = {
             id,
             provider: { kind: "plaid", environment },
             externalId: `item-stub-${id}`,
-            institutionId: link.institutionId?.trim() || undefined,
-            institutionName: link.institutionName?.trim() || undefined,
+            institutionName: "First Platypus Bank",
             status: "connected",
             createdAt: new Date().toISOString(),
             accounts: [

@@ -1,6 +1,7 @@
 use std::fmt;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::models::PlaidEnvironment;
@@ -88,6 +89,11 @@ pub trait PlaidApi: Send + Sync {
         credentials: &PlaidCredentials,
         request: &LinkTokenRequest,
     ) -> PlaidResult<LinkToken>;
+    async fn get_link_sessions(
+        &self,
+        credentials: &PlaidCredentials,
+        link_token: &Secret,
+    ) -> PlaidResult<Vec<LinkSession>>;
     async fn exchange_public_token(
         &self,
         credentials: &PlaidCredentials,
@@ -123,10 +129,25 @@ pub struct LinkTokenRequest {
     pub transactions_days_requested: u16,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug)]
 pub struct LinkToken {
-    pub link_token: String,
-    pub expiration: String,
+    pub link_token: Secret,
+    pub expiration: DateTime<Utc>,
+    pub hosted_link_url: String,
+}
+
+#[derive(Debug)]
+pub struct LinkSession {
+    pub ended: bool,
+    pub error: Option<String>,
+    pub added_item: Option<LinkAddedItem>,
+}
+
+#[derive(Debug)]
+pub struct LinkAddedItem {
+    pub public_token: Secret,
+    pub institution_id: Option<String>,
+    pub institution_name: Option<String>,
 }
 
 #[derive(Debug)]

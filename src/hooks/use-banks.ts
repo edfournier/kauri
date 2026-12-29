@@ -1,16 +1,23 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { syncNotice } from "../domain/banks";
 import { accountKeys } from "./use-accounts";
 import { budgetKeys } from "./use-budget";
 import { notify } from "./use-notices";
 import { transactionKeys } from "./use-transactions";
 import { useServices } from "./use-services";
-import type { BankAccountChanges, PlaidLinkSuccess } from "../gen/bindings";
+import type { BankAccountChanges } from "../gen/bindings";
 
 export const bankKeys = {
     all: ["banks"] as const,
     connections: ["banks", "connections"] as const,
 };
+
+export function refreshBanks(queryClient: QueryClient) {
+    return Promise.all([
+        queryClient.invalidateQueries({ queryKey: bankKeys.all }),
+        queryClient.invalidateQueries({ queryKey: accountKeys.all }),
+    ]);
+}
 
 export function useBankConnections() {
     const { banks } = useServices();
@@ -25,25 +32,10 @@ export function useBankMutations() {
 
     const queryClient = useQueryClient();
 
-    const refreshBanks = () =>
-        Promise.all([
-            queryClient.invalidateQueries({ queryKey: bankKeys.all }),
-            queryClient.invalidateQueries({ queryKey: accountKeys.all }),
-        ]);
-
-    const linkToken = useMutation({
-        mutationFn: () => banks.createLinkToken(),
-    });
-
-    const connect = useMutation({
-        mutationFn: (link: PlaidLinkSuccess) => banks.connectPlaidBank(link),
-        onSuccess: refreshBanks,
-    });
-
     const updateAccounts = useMutation({
         mutationFn: ({ connectionId, changes }: { connectionId: string; changes: BankAccountChanges }) =>
             banks.updateBankAccounts(connectionId, changes),
-        onSuccess: refreshBanks,
+        onSuccess: () => refreshBanks(queryClient),
     });
 
     const sync = useMutation({
@@ -52,7 +44,7 @@ export function useBankMutations() {
         onSuccess: (result) => notify.show(syncNotice(result)),
         onSettled: () =>
             Promise.all([
-                refreshBanks(),
+                refreshBanks(queryClient),
                 queryClient.invalidateQueries({ queryKey: transactionKeys.all }),
                 queryClient.invalidateQueries({ queryKey: budgetKeys.all }),
             ]),
@@ -60,8 +52,8 @@ export function useBankMutations() {
 
     const disconnect = useMutation({
         mutationFn: (id: string) => banks.disconnectBank(id),
-        onSuccess: refreshBanks,
+        onSuccess: () => refreshBanks(queryClient),
     });
 
-    return { linkToken, connect, updateAccounts, sync, disconnect };
+    return { updateAccounts, sync, disconnect };
 }

@@ -28,8 +28,10 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Setting[]>("get_settings", undefined, options),
 	updateSettings: (changes: SettingChange[], options?: InvokeOptions) => __TAURI_INVOKE<Setting[]>("update_settings", { changes }, options),
 	listBankConnections: (options?: InvokeOptions) => __TAURI_INVOKE<BankConnection[]>("list_bank_connections", undefined, options),
-	createPlaidLinkToken: (options?: InvokeOptions) => __TAURI_INVOKE<PlaidLinkToken>("create_plaid_link_token", undefined, options),
-	connectPlaidBank: (link: PlaidLinkSuccess, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("connect_plaid_bank", { link }, options),
+	startBankLink: (provider: BankProviderKind, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_bank_link", { provider }, options),
+	openBankLink: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_bank_link", { id }, options),
+	checkBankLink: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankLinkProgress>("check_bank_link", { id }, options),
+	cancelBankLink: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankLinkProgress>("cancel_bank_link", { id }, options),
 	updateBankAccounts: (connectionId: string, changes: BankAccountChanges, options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("update_bank_accounts", { connectionId, changes }, options),
 	syncBanks: (options?: InvokeOptions) => __TAURI_INVOKE<BankSyncResult>("sync_banks", undefined, options),
 	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),
@@ -109,7 +111,11 @@ export type BankDisconnection = {
 	removedFromProvider: boolean,
 };
 
+export type BankLinkProgress = { status: "waiting" } | { status: "connected"; connection: BankConnection } | { status: "canceled" } | { status: "expired" } | { status: "failed"; message: string };
+
 export type BankProvider = { kind: "plaid"; environment: PlaidEnvironment };
+
+export type BankProviderKind = "plaid";
 
 export type BankSyncFailure = {
 	connectionId: string,
@@ -181,17 +187,6 @@ export type NewBudgetCategory = {
 };
 
 export type PlaidEnvironment = "sandbox" | "production";
-
-export type PlaidLinkSuccess = {
-	publicToken: string,
-	institutionId?: string | null,
-	institutionName?: string | null,
-};
-
-export type PlaidLinkToken = {
-	linkToken: string,
-	expiration: string,
-};
 
 export type Setting = {
 	id: SettingId,

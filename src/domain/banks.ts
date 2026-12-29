@@ -1,6 +1,10 @@
-import type { BankSyncResult } from "../gen/bindings";
+import type { BankConnection, BankSyncResult } from "../gen/bindings";
 import type { Notice } from "./notices";
 import { counted } from "./text";
+
+export function bankName(connection: BankConnection) {
+    return connection.institutionName ?? "your bank";
+}
 
 export function syncNotice(result: BankSyncResult): Notice {
     if (result.banks === 0) {

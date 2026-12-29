@@ -1,6 +1,6 @@
 use crate::{
-    Account, AppResult, BankAccountChanges, BankConnection, BankDisconnection, BankLinkResult, BankLinkStart,
-    BankProviderKind, BankSyncResult, PlaidLinkSuccess, PlaidLinkToken,
+    Account, AppError, AppResult, BankAccountChanges, BankConnection, BankDisconnection, BankLinkProgress,
+    BankProviderKind, BankSyncResult,
 };
 use tauri::State;
 
@@ -16,15 +16,31 @@ pub async fn list_bank_connections(service: State<'_, BankService>) -> AppResult
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_plaid_link_token(service: State<'_, BankService>) -> AppResult<PlaidLinkToken> {
-    let BankLinkStart::Plaid(token) = service.start_link(BankProviderKind::Plaid, LOCAL_USER_ID).await?;
-    Ok(token)
+pub async fn start_bank_link(service: State<'_, BankService>, provider: BankProviderKind) -> AppResult<String> {
+    service.start_link(provider, LOCAL_USER_ID).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn connect_plaid_bank(service: State<'_, BankService>, link: PlaidLinkSuccess) -> AppResult<BankConnection> {
-    service.connect_bank(&BankLinkResult::Plaid(link)).await
+pub async fn open_bank_link(service: State<'_, BankService>, id: String) -> AppResult<()> {
+    let url = service.link_url(&id)?;
+
+    open::that_detached(url).map_err(|error| {
+        eprintln!("couldn't open the browser: {error}");
+        AppError::new("Couldn't open your browser. Try again.")
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn check_bank_link(service: State<'_, BankService>, id: String) -> AppResult<BankLinkProgress> {
+    service.check_link(&id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_bank_link(service: State<'_, BankService>, id: String) -> AppResult<BankLinkProgress> {
+    Ok(service.cancel_link(&id).await)
 }
 
 #[tauri::command]

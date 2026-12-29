@@ -8,11 +8,11 @@ mod transactions;
 pub use accounts::{Account, AccountDetails, AccountLink, AccountType};
 pub use banks::{
     BankAccount, BankAccountChanges, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
-    BankConnectionStatus, BankDisconnection, BankLinkResult, BankLinkStart, BankProvider, BankProviderKind,
-    BankSyncFailure, BankSyncResult, ExistingAccountForBank, NewAccountFromBank,
+    BankConnectionStatus, BankDisconnection, BankLinkProgress, BankProvider, BankProviderKind, BankSyncFailure,
+    BankSyncResult, ExistingAccountForBank, NewAccountFromBank,
 };
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};
-pub use plaid::{PlaidEnvironment, PlaidLinkSuccess, PlaidLinkToken};
+pub use plaid::PlaidEnvironment;
 pub use settings::{Setting, SettingChange, SettingId, SettingState};
 pub use transactions::{
     CategoryChoice, CategoryFilter, FinanceTransaction, TransactionClassification, TransactionDetails,
