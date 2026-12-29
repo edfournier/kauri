@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Check, CircleAlert, Landmark, Settings2, Unplug } from "lucide-react";
+import { Check, CircleAlert, Landmark, LogIn, Settings2, Unplug } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
@@ -13,10 +13,12 @@ import { notify } from "../../hooks/use-notices";
 type BankGroupProps = {
     connection: BankConnection;
     children: ReactNode;
+    signInDisabled: boolean;
+    onSignIn: () => void;
     onManage: () => void;
 };
 
-export function BankGroup({ connection, children, onManage }: BankGroupProps) {
+export function BankGroup({ connection, children, signInDisabled, onSignIn, onManage }: BankGroupProps) {
     const name = connection.institutionName ?? "Bank";
     const needsSignIn = connection.status === "reconnect_required";
 
@@ -36,16 +38,23 @@ export function BankGroup({ connection, children, onManage }: BankGroupProps) {
                                     <CircleAlert aria-hidden="true" className="size-3.5" />
                                 </span>
                             ) : (
-                                <span className="flex items-center gap-1 text-positive">
-                                    Connected
-                                    <Check aria-hidden="true" className="size-3.5" />
-                                </span>
+                                <>
+                                    <span className="flex items-center gap-1 text-positive">
+                                        Connected
+                                        <Check aria-hidden="true" className="size-3.5" />
+                                    </span>
+                                    <span className="text-fg-muted">{lastSyncedLabel(connection.lastSyncedAt)}</span>
+                                </>
                             )}
-                            <span className="text-fg-muted">· {lastSyncedLabel(connection.lastSyncedAt)}</span>
                         </div>
                     </div>
                 </div>
                 <div className="flex items-center gap-1">
+                    {needsSignIn && (
+                        <Button size="sm" icon={LogIn} onClick={onSignIn} disabled={signInDisabled}>
+                            Sign in again
+                        </Button>
+                    )}
                     <Button variant="ghost" size="sm" icon={Settings2} onClick={onManage}>
                         Manage
                     </Button>

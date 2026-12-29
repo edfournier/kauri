@@ -31,6 +31,7 @@ impl SecretKey {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
 impl Secret {

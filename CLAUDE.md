@@ -251,17 +251,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Bank Providers
 
 - Bank connections treat each linking service as a provider, and only the code that talks to one knows about it.
-- `providers/mod.rs` defines `BankProviderAdapter`, the trait every bank provider implements, and the neutral types it reports: `StartedBankLink`, `BankLinkOutcome` and `FinishedBankLink` while the user signs in, `LinkedBank` and its `ReportedBankAccount`s when a bank is linked, `BankChanges` when it syncs, and `BankSyncError`.
-- `BankProviderAdapter` has seven methods.
+- `providers/mod.rs` defines `BankProviderAdapter`, the trait every bank provider implements, and the neutral types it reports: `StartedBankSignIn`, `BankSignInOutcome` and `FinishedBankSignIn` while the user signs in, `BankRepairOutcome` while they sign in again, `LinkedBank` and its `ReportedBankAccount`s when a bank is linked, `BankChanges` when it syncs, and `BankSyncError`.
+- `BankProviderAdapter` has nine methods.
     - `kind`
-    - `start_link`: returns a `StartedBankLink`, with the page the user signs in on and a token to check it with
-    - `check_link`: whether the user is still signing in, left, or finished
-    - `complete_link`: turns a `FinishedBankLink` into a `LinkedBank`
-    - `discard`: undoes a link whose save failed
+    - `start_sign_in`: returns a `StartedBankSignIn`, with the page the user signs in on and a token to check it with
+    - `check_sign_in`: whether the user is still signing in, left, or finished
+    - `complete_sign_in`: turns a `FinishedBankSignIn` into a `LinkedBank`
+    - `discard`: undoes a finished sign-in whose save failed
+    - `start_repair` and `check_repair`: the same as `start_sign_in` and `check_sign_in`, to sign in again to a bank that is already connected
     - `fetch_changes`
     - `remove`
 - `service/banks.rs` is the provider-neutral `BankService` (listing, connecting, choosing accounts, syncing, disconnecting). It takes a list of providers, picks one by `BankProviderKind` and calls it through `BankProviderAdapter`, so only the provider's own folder knows about it.
-- `service/bank_links.rs` holds the sign-ins in progress, in memory. A web server would keep them in its database, per user, by replacing this file.
+- `service/bank_sign_ins.rs` holds the sign-ins in progress, in memory. A web server would keep them in its database, per user, by replacing this file.
 - `service/sync.rs` holds the provider-neutral import rules.
 - `BankService` holds no lock over saved data (only one per sign-in, so it connects once). Syncs are kept safe by the database (see Syncing Banks), and Manage's link writes only apply if each link is still what the service read.
 
@@ -321,7 +322,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Linked accounts are grouped by bank (`BankGroup`), with each bank's actions in its group (Manage, Disconnect). Linked accounts can be edited but not deleted there.
 - Manual and unlinked accounts are listed under Manual, where they can be deleted.
 - Add account offers Manual or, once Plaid credentials are set, Plaid.
-- Plaid opens in the user's browser while `BankLinkDialog` waits, with Open again and Cancel. A click outside it doesn't close it. Then `BankAccountPicker` lists the bank's accounts (name, account number, type suggested from `BankAccountKind` in `domain/accounts.ts`). Each can be added as a new account, linked to an existing unlinked account, or skipped.
+- Plaid opens in the user's browser while `BankSignInDialog` waits, with Open again and Cancel. A click outside it doesn't close it. Then `BankAccountPicker` lists the bank's accounts (name, account number, type suggested from `BankAccountKind` in `domain/accounts.ts`). Each can be added as a new account, linked to an existing unlinked account, or skipped.
 - The type isn't chosen in the picker. A new account takes the suggested type, a linked existing account keeps its own, and Edit changes it later.
 - Manage opens the same picker later, showing each account as it is. Unticking a linked one unlinks it on Save, and ticking an unlinked one adds it as a new account or links it to any unlinked account.
 - Loan and investment accounts are left out of the picker without any note saying so.
@@ -361,17 +362,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Connecting a Bank
 
 - The user signs in on the provider's own page in their browser, never inside Kauri. Banks with their own sign-in (OAuth) work there, and so do password managers and passkeys. For Plaid that page is Hosted Link.
-- Four commands run a sign-in, whichever the provider. The UI only gets its ID, never the provider's tokens or the page's address.
-    - `start_bank_link` asks the provider for a sign-in page.
-    - `open_bank_link` opens it in the browser. A web app would open a tab in its `BankService` instead.
-    - `check_bank_link`, which the UI calls every 3 seconds, reports a `BankLinkProgress`. When the user has finished, it connects the bank. Overlapping checks connect it once, and a check that fails can be repeated. How a sign-in ended is kept until it expires, so a late check or cancel gets the same answer.
-    - `cancel_bank_link` checks one last time, so a bank the user just connected isn't lost, then ends the sign-in.
+- These commands run a sign-in, whichever the provider. The UI only gets its ID, never the provider's tokens or the page's address.
+    - `start_bank_sign_in` asks the provider for a sign-in page to connect a new bank, and `start_bank_repair` for one to sign in to a connected bank again. The rest work the same for both.
+    - `open_bank_sign_in` opens it in the browser. A web app would open a tab in its `BankService` instead.
+    - `check_bank_sign_in`, which the UI calls every 3 seconds, reports a `BankSignInStatus`. When the user has finished, it connects the bank. Overlapping checks connect it once, and a check that fails can be repeated. How a sign-in ended is kept until it expires, so a late check or cancel gets the same answer.
+    - `cancel_bank_sign_in` checks one last time, so a bank the user just connected isn't lost, then ends the sign-in.
 - A sign-in keeps the Plaid environment it started in.
 - Kauri can't tell when the user closes the browser tab, so the dialog waits until they cancel or the page expires (30 minutes).
 - Closing Kauri forgets the sign-in. A user who finishes afterwards leaves a Plaid Item that Kauri doesn't know about.
 - To connect a finished sign-in, Plaid's adapter exchanges the public token, fetches accounts and stores the access token.
 - `BankService` then builds the connection (IDs, status, timestamps, trimmed institution names) and inserts it with every account and no Kauri accounts.
 - If any Plaid step after the exchange fails, the Plaid Item is removed. If the insert fails, the provider's `discard` removes the Item and the token.
+
+### Signing In Again
+
+- A bank marked `reconnect_required` shows Sign in again on the Accounts page. It renews the same connection, so its accounts, access token and sync cursor stay as they are, and nothing is exchanged.
+- For Plaid this is Link's update mode: the link token takes the saved access token and no products, in the environment the bank was connected in.
+- A link session only shows that the user finished, not that the bank works again. Once a session has ended, `check_repair` reads the Item with `/item/get`, and the bank is repaired only if the Item has no error.
+- `BankService` then marks the connection `connected`, and the UI syncs. A repair that is canceled or fails changes nothing.
 
 ### Choosing Bank Accounts
 

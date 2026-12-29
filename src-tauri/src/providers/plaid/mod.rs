@@ -9,9 +9,9 @@ mod sync;
 
 pub use adapter::PlaidProvider;
 pub use api::{
-    LinkAddedItem, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials,
-    PlaidError, PlaidProduct, PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction,
-    TransactionsSyncPage,
+    LinkAddedItem, LinkPurpose, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError,
+    PlaidCredentials, PlaidError, PlaidItem, PlaidProduct, PlaidResult, PlaidTransaction, PublicTokenExchange,
+    RemovedTransaction, TransactionsSyncPage,
 };
 pub use credentials::PlaidCredentialSource;
 pub use http::HttpPlaidClient;

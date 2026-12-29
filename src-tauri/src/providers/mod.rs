@@ -7,31 +7,38 @@ use crate::error::{AppError, AppResult};
 use crate::models::{BankAccountKind, BankConnection, BankProvider, BankProviderKind, TransactionStatus};
 use crate::secrets::Secret;
 
-/// A sign-in the user finishes on the provider's own page, at `url`.
 #[derive(Debug)]
-pub struct StartedBankLink {
+pub struct StartedBankSignIn {
     pub provider: BankProvider,
     pub token: Secret,
     pub url: String,
     pub expires_at: DateTime<Utc>,
 }
 
-impl StartedBankLink {
+impl StartedBankSignIn {
     pub fn has_expired(&self) -> bool {
         self.expires_at <= Utc::now()
     }
 }
 
 #[derive(Debug)]
-pub enum BankLinkOutcome {
+pub enum BankSignInOutcome {
     Waiting,
     Canceled,
     Failed(String),
-    Finished(FinishedBankLink),
+    Finished(FinishedBankSignIn),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BankRepairOutcome {
+    Waiting,
+    Canceled,
+    Failed(String),
+    Repaired,
 }
 
 #[derive(Debug)]
-pub struct FinishedBankLink {
+pub struct FinishedBankSignIn {
     pub provider: BankProvider,
     pub token: Secret,
     pub institution_id: Option<String>,
@@ -98,10 +105,16 @@ impl From<AppError> for BankSyncError {
 #[async_trait]
 pub trait BankProviderAdapter: Send + Sync {
     fn kind(&self) -> BankProviderKind;
-    async fn start_link(&self, client_user_id: &str) -> AppResult<StartedBankLink>;
-    async fn check_link(&self, link: &StartedBankLink) -> AppResult<BankLinkOutcome>;
-    async fn complete_link(&self, connection_id: &str, link: &FinishedBankLink) -> AppResult<LinkedBank>;
+    async fn start_sign_in(&self, client_user_id: &str) -> AppResult<StartedBankSignIn>;
+    async fn check_sign_in(&self, sign_in: &StartedBankSignIn) -> AppResult<BankSignInOutcome>;
+    async fn complete_sign_in(&self, connection_id: &str, sign_in: &FinishedBankSignIn) -> AppResult<LinkedBank>;
     async fn discard(&self, connection_id: &str, bank: &LinkedBank);
+    async fn start_repair(&self, connection: &BankConnection, client_user_id: &str) -> AppResult<StartedBankSignIn>;
+    async fn check_repair(
+        &self,
+        connection: &BankConnection,
+        sign_in: &StartedBankSignIn,
+    ) -> AppResult<BankRepairOutcome>;
     async fn fetch_changes(
         &self,
         connection: &BankConnection,

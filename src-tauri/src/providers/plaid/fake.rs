@@ -11,7 +11,8 @@ use super::credentials::secret_setting;
 use super::PlaidSettingRules;
 use super::{
     LinkAddedItem, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials,
-    PlaidError, PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction, TransactionsSyncPage,
+    PlaidError, PlaidItem, PlaidResult, PlaidTransaction, PublicTokenExchange, RemovedTransaction,
+    TransactionsSyncPage,
 };
 use crate::models::{PlaidEnvironment, SettingChange, SettingId};
 use crate::secrets::{KeyringSecretStore, Secret};
@@ -31,6 +32,8 @@ pub struct FakePlaidApi {
     pub exchanged_public_tokens: Mutex<Vec<String>>,
     pub reuses_item: AtomicBool,
     pub accounts_fail: AtomicBool,
+    pub item_error: Mutex<Option<PlaidApiError>>,
+    pub checked_items: Mutex<Vec<String>>,
     pub removed_access_tokens: Mutex<Vec<String>>,
     pub remove_finds_no_item: AtomicBool,
     pub remove_unreachable: AtomicBool,
@@ -52,6 +55,8 @@ impl Default for FakePlaidApi {
             exchanged_public_tokens: Default::default(),
             reuses_item: Default::default(),
             accounts_fail: Default::default(),
+            item_error: Default::default(),
+            checked_items: Default::default(),
             removed_access_tokens: Default::default(),
             remove_finds_no_item: Default::default(),
             remove_unreachable: Default::default(),
@@ -94,6 +99,7 @@ impl FakePlaidApi {
 pub fn link_session(ended: bool, added_item: Option<LinkAddedItem>) -> LinkSession {
     LinkSession {
         ended,
+        exited: ended && added_item.is_none(),
         error: None,
         added_item,
     }
@@ -108,13 +114,17 @@ pub fn added_item(public_token: &str) -> LinkAddedItem {
 }
 
 pub fn api_error(code: &str) -> PlaidError {
-    PlaidError::Api(PlaidApiError {
+    PlaidError::Api(item_error(code))
+}
+
+pub fn item_error(code: &str) -> PlaidApiError {
+    PlaidApiError {
         error_type: "ITEM_ERROR".into(),
         error_code: code.into(),
         error_message: code.to_lowercase(),
         display_message: None,
         request_id: None,
-    })
+    }
 }
 
 pub fn plaid_transaction(transaction_id: &str, account_id: &str, date: &str, amount_cents: i64) -> PlaidTransaction {
@@ -304,6 +314,17 @@ impl PlaidApi for FakePlaidApi {
             plaid_account("crypto", "other"),
             plaid_account("mortgage", "loan"),
         ])
+    }
+
+    async fn get_item(&self, _credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<PlaidItem> {
+        self.checked_items
+            .lock()
+            .unwrap()
+            .push(access_token.expose().to_string());
+
+        Ok(PlaidItem {
+            error: self.item_error.lock().unwrap().clone(),
+        })
     }
 
     async fn sync_transactions(

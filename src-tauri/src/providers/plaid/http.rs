@@ -6,8 +6,8 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    LinkAddedItem, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError, PlaidCredentials,
-    PlaidError, PlaidProduct, PlaidResult, PublicTokenExchange, TransactionsSyncPage,
+    LinkAddedItem, LinkPurpose, LinkSession, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidApiError,
+    PlaidCredentials, PlaidError, PlaidItem, PlaidProduct, PlaidResult, PublicTokenExchange, TransactionsSyncPage,
 };
 use crate::models::PlaidEnvironment;
 use crate::secrets::Secret;
@@ -34,8 +34,12 @@ struct LinkTokenBody<'a> {
     language: &'a str,
     country_codes: &'a [String],
     user: LinkTokenUser<'a>,
-    products: &'a [PlaidProduct],
-    transactions: LinkTokenTransactions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    products: Option<&'a [PlaidProduct]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transactions: Option<LinkTokenTransactions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access_token: Option<&'a str>,
     hosted_link: HostedLinkOptions,
 }
 
@@ -141,6 +145,7 @@ impl From<LinkSessionResponse> for LinkSession {
 
         Self {
             ended: session.finished_at.is_some() || session.exit.is_some(),
+            exited: session.exit.is_some(),
             error: session
                 .exit
                 .and_then(|exit| exit.error)
@@ -174,6 +179,11 @@ struct PublicTokenResponse {
 #[derive(Deserialize)]
 struct AccountsResponse {
     accounts: Vec<PlaidAccount>,
+}
+
+#[derive(Deserialize)]
+struct ItemResponse {
+    item: PlaidItem,
 }
 
 fn transport(error: reqwest::Error) -> PlaidError {
@@ -258,6 +268,19 @@ impl PlaidApi for HttpPlaidClient {
         credentials: &PlaidCredentials,
         request: &LinkTokenRequest,
     ) -> PlaidResult<LinkToken> {
+        let (products, transactions, access_token) = match &request.purpose {
+            LinkPurpose::AddItem {
+                products,
+                transactions_days_requested,
+            } => {
+                let transactions = LinkTokenTransactions {
+                    days_requested: *transactions_days_requested,
+                };
+                (Some(products.as_slice()), Some(transactions), None)
+            }
+            LinkPurpose::RepairItem { access_token } => (None, None, Some(access_token.expose())),
+        };
+
         let body = LinkTokenBody {
             client_name: &request.client_name,
             language: &request.language,
@@ -265,10 +288,9 @@ impl PlaidApi for HttpPlaidClient {
             user: LinkTokenUser {
                 client_user_id: &request.client_user_id,
             },
-            products: &request.products,
-            transactions: LinkTokenTransactions {
-                days_requested: request.transactions_days_requested,
-            },
+            products,
+            transactions,
+            access_token,
             hosted_link: HostedLinkOptions {},
         };
 
@@ -322,6 +344,15 @@ impl PlaidApi for HttpPlaidClient {
 
         let response: AccountsResponse = self.post(credentials, "/accounts/get", &body).await?;
         Ok(response.accounts)
+    }
+
+    async fn get_item(&self, credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<PlaidItem> {
+        let body = AccessTokenBody {
+            access_token: access_token.expose(),
+        };
+
+        let response: ItemResponse = self.post(credentials, "/item/get", &body).await?;
+        Ok(response.item)
     }
 
     async fn sync_transactions(
@@ -495,8 +526,10 @@ mod tests {
             client_user_id: "local".into(),
             language: "en".into(),
             country_codes: countries(&["US"]),
-            products: vec![PlaidProduct::Transactions],
-            transactions_days_requested: 730,
+            purpose: LinkPurpose::AddItem {
+                products: vec![PlaidProduct::Transactions],
+                transactions_days_requested: 730,
+            },
         };
 
         let token = client.create_link_token(&credentials(), &request).await.unwrap();
@@ -504,6 +537,72 @@ mod tests {
         assert_eq!(token.link_token.expose(), "link-sandbox-123");
         assert_eq!(token.expiration.to_rfc3339(), "2026-12-07T02:00:00+00:00");
         assert_eq!(token.hosted_link_url, "https://secure.plaid.com/hl/abc");
+    }
+
+    #[tokio::test]
+    async fn repairs_an_item_with_its_access_token_and_no_products() {
+        let server = respond(
+            "/link/token/create",
+            json!({
+                "client_name": "Kauri",
+                "language": "en",
+                "country_codes": ["US"],
+                "user": { "client_user_id": "local" },
+                "access_token": "access-sandbox-1",
+                "hosted_link": {}
+            }),
+            ok(json!({
+                "link_token": "link-sandbox-123",
+                "expiration": "2026-12-07T02:00:00Z",
+                "hosted_link_url": "https://secure.plaid.com/hl/abc",
+                "request_id": "req"
+            })),
+        )
+        .await;
+
+        let client = HttpPlaidClient::with_base_url(server.uri());
+        let request = LinkTokenRequest {
+            client_name: "Kauri".into(),
+            client_user_id: "local".into(),
+            language: "en".into(),
+            country_codes: countries(&["US"]),
+            purpose: LinkPurpose::RepairItem {
+                access_token: Secret::new("access-sandbox-1"),
+            },
+        };
+
+        client.create_link_token(&credentials(), &request).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reads_whether_an_item_has_an_error() {
+        let healthy = json!({ "item_id": "item-1", "error": null });
+        let broken = json!({
+            "item_id": "item-1",
+            "error": {
+                "error_type": "ITEM_ERROR",
+                "error_code": "ITEM_LOGIN_REQUIRED",
+                "error_message": "the login details of this item have changed",
+                "display_message": null
+            }
+        });
+
+        for (item, expected) in [(healthy, None), (broken, Some("ITEM_LOGIN_REQUIRED"))] {
+            let server = respond(
+                "/item/get",
+                json!({ "access_token": "access-sandbox-1" }),
+                ok(json!({ "item": item, "request_id": "req" })),
+            )
+            .await;
+
+            let client = HttpPlaidClient::with_base_url(server.uri());
+            let item = client
+                .get_item(&credentials(), &Secret::new("access-sandbox-1"))
+                .await
+                .unwrap();
+
+            assert_eq!(item.error.map(|error| error.error_code).as_deref(), expected);
+        }
     }
 
     #[tokio::test]

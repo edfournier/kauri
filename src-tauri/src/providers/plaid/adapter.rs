@@ -4,14 +4,14 @@ use async_trait::async_trait;
 
 use super::sync::{fetch_changes, SYNC_ATTEMPTS};
 use super::{
-    country_codes, plaid_error, LinkTokenRequest, PlaidAccount, PlaidApi, PlaidCredentialSource, PlaidCredentials,
-    PlaidProduct,
+    country_codes, plaid_error, LinkPurpose, LinkToken, LinkTokenRequest, PlaidAccount, PlaidApi,
+    PlaidCredentialSource, PlaidCredentials, PlaidProduct,
 };
 use crate::error::{AppError, AppResult};
 use crate::models::{BankAccountKind, BankConnection, BankProvider, BankProviderKind, PlaidEnvironment};
 use crate::providers::{
-    BankChanges, BankLinkOutcome, BankProviderAdapter, BankSyncError, FinishedBankLink, LinkedBank,
-    ReportedBankAccount, StartedBankLink,
+    BankChanges, BankProviderAdapter, BankRepairOutcome, BankSignInOutcome, BankSyncError, FinishedBankSignIn,
+    LinkedBank, ReportedBankAccount, StartedBankSignIn,
 };
 use crate::secrets::{Secret, SecretKey, SecretStore};
 
@@ -65,9 +65,61 @@ impl PlaidProvider {
         Self { source, api, tokens }
     }
 
-    async fn link_credentials(&self, provider: BankProvider) -> AppResult<PlaidCredentials> {
+    async fn sign_in_credentials(&self, provider: BankProvider) -> AppResult<PlaidCredentials> {
         self.source.credentials_for(environment(provider)).await?.ok_or_else(|| {
             AppError::new("The Plaid credentials this sign-in started with were removed. Add them in Settings and connect the bank again.")
+        })
+    }
+
+    async fn item_access(&self, connection: &BankConnection) -> AppResult<(PlaidCredentials, Secret)> {
+        let environment = environment(connection.provider);
+        let credentials = self
+            .source
+            .credentials_for(environment)
+            .await?
+            .ok_or_else(|| AppError::new(missing_keys_message(environment)))?;
+
+        let token_key = SecretKey::plaid_access_token(&connection.id);
+        let access_token = self
+            .tokens
+            .get(&token_key)
+            .await?
+            .ok_or_else(|| AppError::new("Kauri lost this bank's sign-in. Disconnect it and connect it again."))?;
+
+        Ok((credentials, access_token))
+    }
+
+    async fn create_sign_in_page(
+        &self,
+        credentials: &PlaidCredentials,
+        client_user_id: &str,
+        purpose: LinkPurpose,
+    ) -> AppResult<StartedBankSignIn> {
+        let request = LinkTokenRequest {
+            client_name: LINK_CLIENT_NAME.to_string(),
+            client_user_id: client_user_id.to_string(),
+            language: LINK_LANGUAGE.to_string(),
+            country_codes: country_codes(),
+            purpose,
+        };
+
+        let LinkToken {
+            link_token,
+            expiration,
+            hosted_link_url,
+        } = self
+            .api
+            .create_link_token(credentials, &request)
+            .await
+            .map_err(plaid_error)?;
+
+        Ok(StartedBankSignIn {
+            provider: BankProvider::Plaid {
+                environment: credentials.environment,
+            },
+            token: link_token,
+            url: hosted_link_url,
+            expires_at: expiration,
         })
     }
 
@@ -99,50 +151,31 @@ impl BankProviderAdapter for PlaidProvider {
         BankProviderKind::Plaid
     }
 
-    async fn start_link(&self, client_user_id: &str) -> AppResult<StartedBankLink> {
+    async fn start_sign_in(&self, client_user_id: &str) -> AppResult<StartedBankSignIn> {
         let credentials = self.source.required_credentials().await?;
 
-        let request = LinkTokenRequest {
-            client_name: LINK_CLIENT_NAME.to_string(),
-            client_user_id: client_user_id.to_string(),
-            language: LINK_LANGUAGE.to_string(),
-            country_codes: country_codes(),
+        let purpose = LinkPurpose::AddItem {
             products: LINK_PRODUCTS.to_vec(),
             transactions_days_requested: TRANSACTION_HISTORY_DAYS,
         };
-
-        let token = self
-            .api
-            .create_link_token(&credentials, &request)
-            .await
-            .map_err(plaid_error)?;
-
-        Ok(StartedBankLink {
-            provider: BankProvider::Plaid {
-                environment: credentials.environment,
-            },
-            token: token.link_token,
-            url: token.hosted_link_url,
-            expires_at: token.expiration,
-        })
+        self.create_sign_in_page(&credentials, client_user_id, purpose).await
     }
 
-    async fn check_link(&self, link: &StartedBankLink) -> AppResult<BankLinkOutcome> {
-        let credentials = self.link_credentials(link.provider).await?;
+    async fn check_sign_in(&self, sign_in: &StartedBankSignIn) -> AppResult<BankSignInOutcome> {
+        let credentials = self.sign_in_credentials(sign_in.provider).await?;
 
         let sessions = self
             .api
-            .get_link_sessions(&credentials, &link.token)
+            .get_link_sessions(&credentials, &sign_in.token)
             .await
             .map_err(plaid_error)?;
 
-        // Opening the page again can start another session, so one that ended doesn't end the link while another is open.
         let all_ended = !sessions.is_empty() && sessions.iter().all(|session| session.ended);
         let last_error = sessions.last().and_then(|session| session.error.clone());
 
         if let Some(item) = sessions.into_iter().find_map(|session| session.added_item) {
-            return Ok(BankLinkOutcome::Finished(FinishedBankLink {
-                provider: link.provider,
+            return Ok(BankSignInOutcome::Finished(FinishedBankSignIn {
+                provider: sign_in.provider,
                 token: item.public_token,
                 institution_id: item.institution_id,
                 institution_name: item.institution_name,
@@ -150,18 +183,18 @@ impl BankProviderAdapter for PlaidProvider {
         }
 
         Ok(match last_error {
-            _ if !all_ended => BankLinkOutcome::Waiting,
-            Some(message) => BankLinkOutcome::Failed(message),
-            None => BankLinkOutcome::Canceled,
+            _ if !all_ended => BankSignInOutcome::Waiting,
+            Some(message) => BankSignInOutcome::Failed(message),
+            None => BankSignInOutcome::Canceled,
         })
     }
 
-    async fn complete_link(&self, connection_id: &str, link: &FinishedBankLink) -> AppResult<LinkedBank> {
-        let credentials = self.link_credentials(link.provider).await?;
+    async fn complete_sign_in(&self, connection_id: &str, sign_in: &FinishedBankSignIn) -> AppResult<LinkedBank> {
+        let credentials = self.sign_in_credentials(sign_in.provider).await?;
 
         let exchange = self
             .api
-            .exchange_public_token(&credentials, link.token.expose())
+            .exchange_public_token(&credentials, sign_in.token.expose())
             .await
             .map_err(plaid_error)?;
 
@@ -188,10 +221,10 @@ impl BankProviderAdapter for PlaidProvider {
         };
 
         Ok(LinkedBank {
-            provider: link.provider,
+            provider: sign_in.provider,
             external_id: exchange.item_id,
-            institution_id: link.institution_id.clone(),
-            institution_name: link.institution_name.clone(),
+            institution_id: sign_in.institution_id.clone(),
+            institution_name: sign_in.institution_name.clone(),
             accounts: accounts.into_iter().map(reported_account).collect(),
         })
     }
@@ -210,22 +243,59 @@ impl BankProviderAdapter for PlaidProvider {
         }
     }
 
+    async fn start_repair(&self, connection: &BankConnection, client_user_id: &str) -> AppResult<StartedBankSignIn> {
+        let (credentials, access_token) = self.item_access(connection).await?;
+
+        self.create_sign_in_page(&credentials, client_user_id, LinkPurpose::RepairItem { access_token })
+            .await
+    }
+
+    async fn check_repair(
+        &self,
+        connection: &BankConnection,
+        sign_in: &StartedBankSignIn,
+    ) -> AppResult<BankRepairOutcome> {
+        let (credentials, access_token) = self.item_access(connection).await?;
+
+        let sessions = self
+            .api
+            .get_link_sessions(&credentials, &sign_in.token)
+            .await
+            .map_err(plaid_error)?;
+
+        if !sessions.iter().any(|session| session.ended) {
+            return Ok(BankRepairOutcome::Waiting);
+        }
+
+        let item = self
+            .api
+            .get_item(&credentials, &access_token)
+            .await
+            .map_err(plaid_error)?;
+        if item.error.is_none() {
+            return Ok(BankRepairOutcome::Repaired);
+        }
+
+        if !sessions.iter().all(|session| session.ended) {
+            return Ok(BankRepairOutcome::Waiting);
+        }
+
+        let exited = sessions.last().is_some_and(|session| session.exited);
+        let last_error = sessions.into_iter().last().and_then(|session| session.error);
+
+        Ok(match last_error {
+            Some(message) => BankRepairOutcome::Failed(message),
+            None if exited => BankRepairOutcome::Canceled,
+            None => BankRepairOutcome::Failed("The bank still needs you to sign in. Try again.".to_string()),
+        })
+    }
+
     async fn fetch_changes(
         &self,
         connection: &BankConnection,
         cursor: Option<&str>,
     ) -> Result<BankChanges, BankSyncError> {
-        let environment = environment(connection.provider);
-        let credentials = self
-            .source
-            .credentials_for(environment)
-            .await?
-            .ok_or_else(|| AppError::new(missing_keys_message(environment)))?;
-
-        let token_key = SecretKey::plaid_access_token(&connection.id);
-        let Some(access_token) = self.tokens.get(&token_key).await? else {
-            return Err(AppError::new("Kauri lost this bank's sign-in. Disconnect it and connect it again.").into());
-        };
+        let (credentials, access_token) = self.item_access(connection).await?;
 
         let mut attempt = 1;
         loop {
@@ -252,9 +322,10 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
+    use crate::models::BankConnectionStatus;
     use crate::providers::plaid::api::PlaidBalances;
     use crate::providers::plaid::fake::{
-        added_item, keyring, link_session, no_plaid_keys, plaid_keys, plaid_settings, FakePlaidApi,
+        added_item, item_error, keyring, link_session, no_plaid_keys, plaid_keys, plaid_settings, FakePlaidApi,
     };
     use crate::secrets::KeyringSecretStore;
     use crate::service::SettingsService;
@@ -293,8 +364,8 @@ mod tests {
         plaid
     }
 
-    fn link(public_token: &str) -> FinishedBankLink {
-        FinishedBankLink {
+    fn finished_sign_in(public_token: &str) -> FinishedBankSignIn {
+        FinishedBankSignIn {
             provider: BankProvider::Plaid {
                 environment: PlaidEnvironment::Sandbox,
             },
@@ -313,19 +384,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn links_require_saved_keys() {
+    async fn sign_ins_require_saved_keys() {
         let Plaid { provider, .. } = plaid().await;
 
-        let error = provider.start_link("local").await.unwrap_err();
+        let error = provider.start_sign_in("local").await.unwrap_err();
 
         assert!(error.message.contains("Add your Plaid credentials"));
     }
 
     #[tokio::test]
-    async fn starts_links_with_stored_keys_for_the_given_user() {
+    async fn starts_sign_ins_with_stored_keys_for_the_given_user() {
         let Plaid { provider, api, .. } = configured().await;
 
-        let started = provider.start_link("local").await.unwrap();
+        let started = provider.start_sign_in("local").await.unwrap();
 
         assert_eq!(started.token.expose(), "link-sandbox-token");
         assert_eq!(started.url, "https://secure.plaid.test/link-sandbox-token");
@@ -340,8 +411,13 @@ mod tests {
         let (client_id, request) = &requests[0];
         assert_eq!(client_id, "client");
         assert_eq!(request.client_user_id, "local");
-        assert_eq!(request.products, vec![PlaidProduct::Transactions]);
-        assert_eq!(request.transactions_days_requested, 730);
+        assert_eq!(
+            request.purpose,
+            LinkPurpose::AddItem {
+                products: vec![PlaidProduct::Transactions],
+                transactions_days_requested: 730
+            }
+        );
 
         let verified = api.verified_country_codes.lock().unwrap();
         assert_eq!(verified[0], request.country_codes);
@@ -354,7 +430,7 @@ mod tests {
         } = configured().await;
 
         let linked = provider
-            .complete_link("connection-1", &link("public-sandbox-1"))
+            .complete_sign_in("connection-1", &finished_sign_in("public-sandbox-1"))
             .await
             .unwrap();
 
@@ -375,26 +451,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_link_waits_until_every_session_ends_or_one_adds_a_bank() {
+    async fn a_sign_in_waits_until_every_session_ends_or_one_adds_a_bank() {
         let Plaid { provider, api, .. } = configured().await;
-        let started = provider.start_link("local").await.unwrap();
+        let started = provider.start_sign_in("local").await.unwrap();
 
         api.set_link_sessions(Vec::new);
         assert!(matches!(
-            provider.check_link(&started).await.unwrap(),
-            BankLinkOutcome::Waiting
+            provider.check_sign_in(&started).await.unwrap(),
+            BankSignInOutcome::Waiting
         ));
 
         api.set_link_sessions(|| vec![link_session(true, None), link_session(false, None)]);
         assert!(matches!(
-            provider.check_link(&started).await.unwrap(),
-            BankLinkOutcome::Waiting
+            provider.check_sign_in(&started).await.unwrap(),
+            BankSignInOutcome::Waiting
         ));
 
         api.set_link_sessions(|| vec![link_session(true, None), link_session(true, None)]);
         assert!(matches!(
-            provider.check_link(&started).await.unwrap(),
-            BankLinkOutcome::Canceled
+            provider.check_sign_in(&started).await.unwrap(),
+            BankSignInOutcome::Canceled
         ));
 
         api.set_link_sessions(|| {
@@ -403,8 +479,8 @@ mod tests {
             vec![link_session(true, None), failed]
         });
         assert!(matches!(
-            provider.check_link(&started).await.unwrap(),
-            BankLinkOutcome::Failed(message) if message == "This bank isn't responding."
+            provider.check_sign_in(&started).await.unwrap(),
+            BankSignInOutcome::Failed(message) if message == "This bank isn't responding."
         ));
 
         api.set_link_sessions(|| {
@@ -413,33 +489,114 @@ mod tests {
                 link_session(true, Some(added_item("public-1"))),
             ]
         });
-        let BankLinkOutcome::Finished(finished) = provider.check_link(&started).await.unwrap() else {
-            panic!("expected a finished link");
+        let BankSignInOutcome::Finished(finished) = provider.check_sign_in(&started).await.unwrap() else {
+            panic!("expected a finished sign-in");
         };
         assert_eq!(finished.token.expose(), "public-1");
         assert_eq!(finished.provider, started.provider);
     }
 
     #[tokio::test]
-    async fn a_link_keeps_the_environment_it_started_in() {
+    async fn a_sign_in_keeps_the_environment_it_started_in() {
         let Plaid {
             provider, api, keys, ..
         } = configured().await;
-        let started = provider.start_link("local").await.unwrap();
+        let started = provider.start_sign_in("local").await.unwrap();
         api.set_link_sessions(Vec::new);
 
         keys.update_settings(&plaid_keys(PlaidEnvironment::Production, "production-secret"))
             .await
             .unwrap();
-        provider.check_link(&started).await.unwrap();
-        let linked = provider.complete_link("connection-1", &link("public-1")).await.unwrap();
+        provider.check_sign_in(&started).await.unwrap();
+        let linked = provider
+            .complete_sign_in("connection-1", &finished_sign_in("public-1"))
+            .await
+            .unwrap();
 
         assert_eq!(*api.link_checks.lock().unwrap(), [PlaidEnvironment::Sandbox]);
         assert_eq!(linked.provider, started.provider);
 
         keys.update_settings(&no_plaid_keys()).await.unwrap();
-        let error = provider.check_link(&started).await.unwrap_err();
+        let error = provider.check_sign_in(&started).await.unwrap_err();
         assert!(error.message.contains("were removed"));
+    }
+
+    fn connection(environment: PlaidEnvironment) -> BankConnection {
+        BankConnection {
+            id: "connection-1".into(),
+            provider: BankProvider::Plaid { environment },
+            external_id: "item-1".into(),
+            institution_id: None,
+            institution_name: None,
+            status: BankConnectionStatus::ReconnectRequired,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            last_synced_at: None,
+            accounts: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn repairs_use_the_connections_token_and_environment() {
+        let Plaid {
+            provider, api, keys, ..
+        } = configured().await;
+        let bank = connection(PlaidEnvironment::Sandbox);
+        assert!(provider.start_repair(&bank, "local").await.is_err());
+
+        provider
+            .complete_sign_in("connection-1", &finished_sign_in("public-1"))
+            .await
+            .unwrap();
+        keys.update_settings(&plaid_keys(PlaidEnvironment::Production, "production-secret"))
+            .await
+            .unwrap();
+        let started = provider.start_repair(&bank, "local").await.unwrap();
+
+        assert_eq!(started.provider, bank.provider);
+        assert_eq!(
+            api.link_requests.lock().unwrap()[0].1.purpose,
+            LinkPurpose::RepairItem {
+                access_token: Secret::new("access-sandbox-1")
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_repair_succeeds_only_once_the_item_has_no_error() {
+        let Plaid { provider, api, .. } = configured().await;
+        let bank = connection(PlaidEnvironment::Sandbox);
+        provider
+            .complete_sign_in("connection-1", &finished_sign_in("public-1"))
+            .await
+            .unwrap();
+        let started = provider.start_repair(&bank, "local").await.unwrap();
+        *api.item_error.lock().unwrap() = Some(item_error("ITEM_LOGIN_REQUIRED"));
+
+        let check = || provider.check_repair(&bank, &started);
+
+        api.set_link_sessions(|| vec![link_session(false, None)]);
+        assert_eq!(check().await.unwrap(), BankRepairOutcome::Waiting);
+        assert!(api.checked_items.lock().unwrap().is_empty());
+
+        api.set_link_sessions(|| vec![link_session(true, None), link_session(false, None)]);
+        assert_eq!(check().await.unwrap(), BankRepairOutcome::Waiting);
+
+        api.set_link_sessions(|| vec![link_session(true, None)]);
+        assert_eq!(check().await.unwrap(), BankRepairOutcome::Canceled);
+
+        api.set_link_sessions(|| {
+            let mut failed = link_session(true, None);
+            failed.error = Some("This bank isn't responding.".into());
+            vec![failed]
+        });
+        assert_eq!(
+            check().await.unwrap(),
+            BankRepairOutcome::Failed("This bank isn't responding.".into())
+        );
+
+        *api.item_error.lock().unwrap() = None;
+        api.set_link_sessions(|| vec![link_session(false, None), link_session(true, None)]);
+        assert_eq!(check().await.unwrap(), BankRepairOutcome::Repaired);
     }
 
     #[tokio::test]
@@ -450,7 +607,7 @@ mod tests {
         api.accounts_fail.store(true, Ordering::SeqCst);
 
         assert!(provider
-            .complete_link("connection-1", &link("public-sandbox-1"))
+            .complete_sign_in("connection-1", &finished_sign_in("public-sandbox-1"))
             .await
             .is_err());
 
@@ -464,7 +621,7 @@ mod tests {
             provider, api, tokens, ..
         } = configured().await;
         let linked = provider
-            .complete_link("connection-1", &link("public-sandbox-1"))
+            .complete_sign_in("connection-1", &finished_sign_in("public-sandbox-1"))
             .await
             .unwrap();
 

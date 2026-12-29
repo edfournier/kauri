@@ -8,7 +8,7 @@ mod transactions;
 pub use accounts::{Account, AccountDetails, AccountLink, AccountType};
 pub use banks::{
     BankAccount, BankAccountChanges, BankAccountChoice, BankAccountKind, BankAccountTarget, BankConnection,
-    BankConnectionStatus, BankDisconnection, BankLinkProgress, BankProvider, BankProviderKind, BankSyncFailure,
+    BankConnectionStatus, BankDisconnection, BankProvider, BankProviderKind, BankSignInStatus, BankSyncFailure,
     BankSyncResult, ExistingAccountForBank, NewAccountFromBank,
 };
 pub use budget::{BudgetCategory, BudgetCategoryUpdate, CategoryKind, MonthlyPlan, NewBudgetCategory};

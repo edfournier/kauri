@@ -3,17 +3,18 @@ use std::sync::Arc;
 use futures_util::future::join_all;
 use uuid::Uuid;
 
-use super::bank_links::{BankLinkSession, BankLinkSessions};
+use super::bank_sign_ins::{BankSignIn, BankSignInPurpose, BankSignIns};
 use super::dates::{days_before, now_timestamp, today};
 use super::optional_text;
 use super::sync::{load_snapshot, plan_sync, SyncCounts};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankConnectionStatus,
-    BankDisconnection, BankLinkProgress, BankProviderKind, BankSyncFailure, BankSyncResult,
+    BankDisconnection, BankProviderKind, BankSignInStatus, BankSyncFailure, BankSyncResult,
 };
 use crate::providers::{
-    BankChanges, BankLinkOutcome, BankProviderAdapter, BankSyncError, FinishedBankLink, LinkedBank, ReportedBankAccount,
+    BankChanges, BankProviderAdapter, BankRepairOutcome, BankSignInOutcome, BankSyncError, FinishedBankSignIn,
+    LinkedBank, ReportedBankAccount, StartedBankSignIn,
 };
 use crate::store::{
     AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, TransactionStore,
@@ -28,7 +29,7 @@ pub struct BankService {
     connections: Arc<dyn BankConnectionStore>,
     accounts: Arc<dyn AccountStore>,
     transactions: Arc<dyn TransactionStore>,
-    links: BankLinkSessions,
+    sign_ins: BankSignIns,
 }
 
 fn bank_account_name(name: &str) -> String {
@@ -95,7 +96,7 @@ impl BankService {
             connections,
             accounts,
             transactions,
-            links: BankLinkSessions::default(),
+            sign_ins: BankSignIns::default(),
         }
     }
 
@@ -111,82 +112,137 @@ impl BankService {
             .ok_or_else(|| AppError::internal(format!("no {} provider is set up", kind.as_str())))
     }
 
-    pub async fn start_link(&self, kind: BankProviderKind, client_user_id: &str) -> AppResult<String> {
-        let link = self.provider(kind)?.start_link(client_user_id).await?;
+    pub async fn start_sign_in(&self, kind: BankProviderKind, client_user_id: &str) -> AppResult<String> {
+        let sign_in = self.provider(kind)?.start_sign_in(client_user_id).await?;
+        self.keep_sign_in(sign_in, BankSignInPurpose::NewBank)
+    }
 
-        if !link.url.starts_with("https://") {
+    pub async fn start_repair(&self, connection_id: &str, client_user_id: &str) -> AppResult<String> {
+        let connection = self.connected_bank(connection_id).await?;
+
+        let sign_in = self
+            .provider(connection.provider.kind())?
+            .start_repair(&connection, client_user_id)
+            .await?;
+        self.keep_sign_in(
+            sign_in,
+            BankSignInPurpose::Repair {
+                connection_id: connection.id,
+            },
+        )
+    }
+
+    async fn connected_bank(&self, id: &str) -> AppResult<BankConnection> {
+        self.connections
+            .find_bank_connection(id)
+            .await?
+            .ok_or_else(|| AppError::new("That bank is no longer connected."))
+    }
+
+    fn keep_sign_in(&self, sign_in: StartedBankSignIn, purpose: BankSignInPurpose) -> AppResult<String> {
+        if !sign_in.url.starts_with("https://") {
             return Err(AppError::internal("the bank provider's sign-in page isn't secure"));
         }
-        Ok(self.links.insert(link))
+        Ok(self.sign_ins.insert(sign_in, purpose))
     }
 
-    pub fn link_url(&self, id: &str) -> AppResult<String> {
-        self.links
+    pub fn sign_in_url(&self, id: &str) -> AppResult<String> {
+        self.sign_ins
             .find(id)
-            .filter(|session| session.ended.get().is_none() && !session.link.has_expired())
-            .map(|session| session.link.url.clone())
-            .ok_or_else(|| AppError::new("That sign-in is over. Connect the bank again."))
+            .filter(|sign_in| sign_in.ended.get().is_none() && !sign_in.started.has_expired())
+            .map(|sign_in| sign_in.started.url.clone())
+            .ok_or_else(|| AppError::new("That sign-in is over. Start it again."))
     }
 
-    pub async fn check_link(&self, id: &str) -> AppResult<BankLinkProgress> {
-        let Some(session) = self.links.find(id) else {
-            return Ok(BankLinkProgress::Expired);
+    pub async fn check_sign_in(&self, id: &str) -> AppResult<BankSignInStatus> {
+        let Some(sign_in) = self.sign_ins.find(id) else {
+            return Ok(BankSignInStatus::Expired);
         };
 
-        let _checking = session.checking.lock().await;
-        if let Some(progress) = session.ended.get() {
-            return Ok(progress.clone());
+        let _checking = sign_in.checking.lock().await;
+        if let Some(status) = sign_in.ended.get() {
+            return Ok(status.clone());
         }
 
-        let progress = match self.link_progress(&session).await {
-            Ok(BankLinkProgress::Waiting) | Err(_) if session.link.has_expired() => BankLinkProgress::Expired,
-            progress => progress?,
+        let status = match self.sign_in_status(&sign_in).await {
+            Ok(BankSignInStatus::Waiting) | Err(_) if sign_in.started.has_expired() => BankSignInStatus::Expired,
+            status => status?,
         };
 
-        if progress == BankLinkProgress::Waiting {
-            return Ok(progress);
+        if status == BankSignInStatus::Waiting {
+            return Ok(status);
         }
-        Ok(session.ended.get_or_init(|| progress).clone())
+        Ok(sign_in.ended.get_or_init(|| status).clone())
     }
 
-    /// Checks one last time, because the user may have just finished: dropping the link then would leave a bank
-    /// connected at the provider that Kauri knows nothing about.
-    pub async fn cancel_link(&self, id: &str) -> BankLinkProgress {
-        let Some(session) = self.links.find(id) else {
-            return BankLinkProgress::Canceled;
+    pub async fn cancel_sign_in(&self, id: &str) -> BankSignInStatus {
+        let Some(sign_in) = self.sign_ins.find(id) else {
+            return BankSignInStatus::Canceled;
         };
 
-        let _checking = session.checking.lock().await;
-        if let Some(progress) = session.ended.get() {
-            return progress.clone();
+        let _checking = sign_in.checking.lock().await;
+        if let Some(status) = sign_in.ended.get() {
+            return status.clone();
         }
 
-        let progress = match self.link_progress(&session).await {
-            Ok(BankLinkProgress::Waiting) | Err(_) => BankLinkProgress::Canceled,
-            Ok(progress) => progress,
+        let status = match self.sign_in_status(&sign_in).await {
+            Ok(BankSignInStatus::Waiting) | Err(_) => BankSignInStatus::Canceled,
+            Ok(status) => status,
         };
-        session.ended.get_or_init(|| progress).clone()
+        sign_in.ended.get_or_init(|| status).clone()
     }
 
-    async fn link_progress(&self, session: &BankLinkSession) -> AppResult<BankLinkProgress> {
-        let provider = self.provider(session.link.provider.kind())?;
+    async fn sign_in_status(&self, sign_in: &BankSignIn) -> AppResult<BankSignInStatus> {
+        match &sign_in.purpose {
+            BankSignInPurpose::NewBank => self.new_bank_status(&sign_in.started).await,
+            BankSignInPurpose::Repair { connection_id } => self.repair_status(&sign_in.started, connection_id).await,
+        }
+    }
 
-        Ok(match provider.check_link(&session.link).await? {
-            BankLinkOutcome::Waiting => BankLinkProgress::Waiting,
-            BankLinkOutcome::Canceled => BankLinkProgress::Canceled,
-            BankLinkOutcome::Failed(message) => BankLinkProgress::Failed { message },
-            BankLinkOutcome::Finished(link) => match self.connect_bank(&link).await {
-                Ok(connection) => BankLinkProgress::Connected { connection },
-                Err(error) => BankLinkProgress::Failed { message: error.message },
+    async fn repair_status(&self, sign_in: &StartedBankSignIn, connection_id: &str) -> AppResult<BankSignInStatus> {
+        let disconnected = || BankSignInStatus::Failed {
+            message: "That bank is no longer connected.".to_string(),
+        };
+
+        let Some(connection) = self.connections.find_bank_connection(connection_id).await? else {
+            return Ok(disconnected());
+        };
+
+        let provider = self.provider(sign_in.provider.kind())?;
+        match provider.check_repair(&connection, sign_in).await? {
+            BankRepairOutcome::Waiting => return Ok(BankSignInStatus::Waiting),
+            BankRepairOutcome::Canceled => return Ok(BankSignInStatus::Canceled),
+            BankRepairOutcome::Failed(message) => return Ok(BankSignInStatus::Failed { message }),
+            BankRepairOutcome::Repaired => {}
+        }
+
+        self.connections
+            .set_bank_connection_status(connection_id, BankConnectionStatus::Connected)
+            .await?;
+
+        let repaired = self.connections.find_bank_connection(connection_id).await?;
+        Ok(repaired.map_or_else(disconnected, |connection| BankSignInStatus::Repaired { connection }))
+    }
+
+    async fn new_bank_status(&self, sign_in: &StartedBankSignIn) -> AppResult<BankSignInStatus> {
+        let provider = self.provider(sign_in.provider.kind())?;
+
+        Ok(match provider.check_sign_in(sign_in).await? {
+            BankSignInOutcome::Waiting => BankSignInStatus::Waiting,
+            BankSignInOutcome::Canceled => BankSignInStatus::Canceled,
+            BankSignInOutcome::Failed(message) => BankSignInStatus::Failed { message },
+            BankSignInOutcome::Finished(sign_in) => match self.connect_bank(&sign_in).await {
+                Ok(connection) => BankSignInStatus::Connected { connection },
+                Err(error) => BankSignInStatus::Failed { message: error.message },
             },
         })
     }
 
-    async fn connect_bank(&self, link: &FinishedBankLink) -> AppResult<BankConnection> {
-        let provider = self.provider(link.provider.kind())?;
+    async fn connect_bank(&self, sign_in: &FinishedBankSignIn) -> AppResult<BankConnection> {
+        let provider = self.provider(sign_in.provider.kind())?;
 
         let id = Uuid::new_v4().to_string();
-        let linked = provider.complete_link(&id, link).await?;
+        let linked = provider.complete_sign_in(&id, sign_in).await?;
         let connection = new_connection(&id, &linked);
 
         if let Err(error) = self.connections.insert_bank_connection(&connection).await {
@@ -417,7 +473,7 @@ mod tests {
     };
     use crate::models::{TransactionClassification, TransactionDetails};
     use crate::providers::plaid::fake::{
-        added_item, api_error, clear, keyring, link_session, no_plaid_keys, plaid_keys, plaid_settings,
+        added_item, api_error, clear, item_error, keyring, link_session, no_plaid_keys, plaid_keys, plaid_settings,
         plaid_transaction, sync_page, FakePlaidApi,
     };
     use crate::providers::plaid::{PlaidCredentialSource, PlaidError, PlaidProvider};
@@ -472,8 +528,8 @@ mod tests {
         banks
     }
 
-    fn link(public_token: &str) -> FinishedBankLink {
-        FinishedBankLink {
+    fn finished_sign_in(public_token: &str) -> FinishedBankSignIn {
+        FinishedBankSignIn {
             provider: BankProvider::Plaid {
                 environment: PlaidEnvironment::Sandbox,
             },
@@ -487,32 +543,32 @@ mod tests {
         let banks = configured().await;
         let id = banks
             .service
-            .start_link(BankProviderKind::Plaid, "local")
+            .start_sign_in(BankProviderKind::Plaid, "local")
             .await
             .unwrap();
         (banks, id)
     }
 
-    fn finish_link(api: &FakePlaidApi) {
+    fn finish_sign_in(api: &FakePlaidApi) {
         api.set_link_sessions(|| vec![link_session(true, Some(added_item("public-sandbox-1")))]);
     }
 
     #[tokio::test]
-    async fn starts_a_link_with_the_chosen_provider_for_the_given_user() {
+    async fn starts_a_sign_in_with_the_chosen_provider_for_the_given_user() {
         let Banks { service, api, .. } = configured().await;
 
-        let id = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        let id = service.start_sign_in(BankProviderKind::Plaid, "local").await.unwrap();
 
         assert_eq!(
-            service.link_url(&id).unwrap(),
+            service.sign_in_url(&id).unwrap(),
             "https://secure.plaid.test/link-sandbox-token"
         );
-        assert!(service.link_url("missing").is_err());
+        assert!(service.sign_in_url("missing").is_err());
         assert_eq!(api.link_requests.lock().unwrap()[0].1.client_user_id, "local");
     }
 
     #[tokio::test]
-    async fn a_link_waits_for_the_user_then_connects_the_bank() {
+    async fn a_sign_in_waits_for_the_user_then_connects_the_bank() {
         let (
             Banks {
                 service, api, store, ..
@@ -520,10 +576,10 @@ mod tests {
             id,
         ) = started().await;
 
-        assert_eq!(service.check_link(&id).await.unwrap(), BankLinkProgress::Waiting);
+        assert_eq!(service.check_sign_in(&id).await.unwrap(), BankSignInStatus::Waiting);
 
-        finish_link(&api);
-        let BankLinkProgress::Connected { connection } = service.check_link(&id).await.unwrap() else {
+        finish_sign_in(&api);
+        let BankSignInStatus::Connected { connection } = service.check_sign_in(&id).await.unwrap() else {
             panic!("expected a connected bank");
         };
 
@@ -532,11 +588,11 @@ mod tests {
             store.list_bank_connections().await.unwrap(),
             std::slice::from_ref(&connection)
         );
-        assert!(service.link_url(&id).is_err());
+        assert!(service.sign_in_url(&id).is_err());
 
-        let connected = BankLinkProgress::Connected { connection };
-        assert_eq!(service.check_link(&id).await.unwrap(), connected);
-        assert_eq!(service.cancel_link(&id).await, connected);
+        let connected = BankSignInStatus::Connected { connection };
+        assert_eq!(service.check_sign_in(&id).await.unwrap(), connected);
+        assert_eq!(service.cancel_sign_in(&id).await, connected);
         assert_eq!(api.exchanged_public_tokens.lock().unwrap().len(), 1);
     }
 
@@ -548,16 +604,16 @@ mod tests {
             },
             id,
         ) = started().await;
-        finish_link(&api);
+        finish_sign_in(&api);
 
         let (first, second, canceled) = tokio::join!(
-            service.check_link(&id),
-            service.check_link(&id),
-            service.cancel_link(&id)
+            service.check_sign_in(&id),
+            service.check_sign_in(&id),
+            service.cancel_sign_in(&id)
         );
 
         let first = first.unwrap();
-        assert!(matches!(first, BankLinkProgress::Connected { .. }));
+        assert!(matches!(first, BankSignInStatus::Connected { .. }));
         assert_eq!(second.unwrap(), first);
         assert_eq!(canceled, first);
         assert_eq!(api.exchanged_public_tokens.lock().unwrap().len(), 1);
@@ -565,88 +621,180 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_link_ends_when_the_user_leaves_or_it_expires() {
+    async fn a_sign_in_ends_when_the_user_leaves_or_it_expires() {
         let (Banks { service, api, .. }, left) = started().await;
         api.set_link_sessions(|| vec![link_session(true, None)]);
-        assert_eq!(service.check_link(&left).await.unwrap(), BankLinkProgress::Canceled);
+        assert_eq!(service.check_sign_in(&left).await.unwrap(), BankSignInStatus::Canceled);
 
         api.set_link_sessions(Vec::new);
         api.link_lifetime_seconds.store(-1, Ordering::SeqCst);
-        let expired = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
-        assert!(service.link_url(&expired).is_err());
-        assert_eq!(service.check_link(&expired).await.unwrap(), BankLinkProgress::Expired);
+        let expired = service.start_sign_in(BankProviderKind::Plaid, "local").await.unwrap();
+        assert!(service.sign_in_url(&expired).is_err());
+        assert_eq!(
+            service.check_sign_in(&expired).await.unwrap(),
+            BankSignInStatus::Expired
+        );
 
-        let unreachable = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        let unreachable = service.start_sign_in(BankProviderKind::Plaid, "local").await.unwrap();
         api.link_check_fails.store(true, Ordering::SeqCst);
         assert_eq!(
-            service.check_link(&unreachable).await.unwrap(),
-            BankLinkProgress::Expired
+            service.check_sign_in(&unreachable).await.unwrap(),
+            BankSignInStatus::Expired
         );
-        assert_eq!(service.check_link("missing").await.unwrap(), BankLinkProgress::Expired);
+        assert_eq!(
+            service.check_sign_in("missing").await.unwrap(),
+            BankSignInStatus::Expired
+        );
     }
 
     #[tokio::test]
-    async fn a_failed_check_keeps_the_link_going() {
+    async fn a_failed_check_keeps_the_sign_in_going() {
         let (Banks { service, api, .. }, id) = started().await;
 
         api.link_check_fails.store(true, Ordering::SeqCst);
-        assert!(service.check_link(&id).await.is_err());
+        assert!(service.check_sign_in(&id).await.is_err());
 
         api.link_check_fails.store(false, Ordering::SeqCst);
-        finish_link(&api);
+        finish_sign_in(&api);
         assert!(matches!(
-            service.check_link(&id).await.unwrap(),
-            BankLinkProgress::Connected { .. }
+            service.check_sign_in(&id).await.unwrap(),
+            BankSignInStatus::Connected { .. }
         ));
     }
 
     #[tokio::test]
-    async fn a_bank_that_cannot_be_saved_ends_the_link() {
+    async fn a_bank_that_cannot_be_saved_ends_the_sign_in() {
         let (
             Banks {
                 service, api, store, ..
             },
             id,
         ) = started().await;
-        finish_link(&api);
+        finish_sign_in(&api);
         api.accounts_fail.store(true, Ordering::SeqCst);
 
-        let failed = service.check_link(&id).await.unwrap();
-        assert!(matches!(failed, BankLinkProgress::Failed { .. }));
-        assert_eq!(service.check_link(&id).await.unwrap(), failed);
+        let failed = service.check_sign_in(&id).await.unwrap();
+        assert!(matches!(failed, BankSignInStatus::Failed { .. }));
+        assert_eq!(service.check_sign_in(&id).await.unwrap(), failed);
         assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
         assert!(store.list_bank_connections().await.unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn canceling_drops_the_link_unless_the_user_already_finished() {
+    async fn canceling_drops_the_sign_in_unless_the_user_already_finished() {
         let (Banks { service, api, .. }, waiting) = started().await;
-        assert_eq!(service.cancel_link(&waiting).await, BankLinkProgress::Canceled);
-        assert!(service.link_url(&waiting).is_err());
+        assert_eq!(service.cancel_sign_in(&waiting).await, BankSignInStatus::Canceled);
+        assert!(service.sign_in_url(&waiting).is_err());
 
-        finish_link(&api);
-        assert_eq!(service.check_link(&waiting).await.unwrap(), BankLinkProgress::Canceled);
+        finish_sign_in(&api);
+        assert_eq!(
+            service.check_sign_in(&waiting).await.unwrap(),
+            BankSignInStatus::Canceled
+        );
         assert!(api.exchanged_public_tokens.lock().unwrap().is_empty());
 
-        let offline = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        let offline = service.start_sign_in(BankProviderKind::Plaid, "local").await.unwrap();
         api.link_check_fails.store(true, Ordering::SeqCst);
-        assert_eq!(service.cancel_link(&offline).await, BankLinkProgress::Canceled);
-        assert!(service.link_url(&offline).is_err());
+        assert_eq!(service.cancel_sign_in(&offline).await, BankSignInStatus::Canceled);
+        assert!(service.sign_in_url(&offline).is_err());
 
         api.link_check_fails.store(false, Ordering::SeqCst);
-        let finished = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
-        finish_link(&api);
+        let finished = service.start_sign_in(BankProviderKind::Plaid, "local").await.unwrap();
+        finish_sign_in(&api);
         assert!(matches!(
-            service.cancel_link(&finished).await,
-            BankLinkProgress::Connected { .. }
+            service.cancel_sign_in(&finished).await,
+            BankSignInStatus::Connected { .. }
         ));
+    }
+
+    async fn expired_bank() -> (Banks, BankConnection, String) {
+        let (banks, _, _) = synced_checking().await;
+        banks.service.sync_banks().await.unwrap();
+        banks
+            .api
+            .queue_sync("access-sandbox-1", Err(api_error("ITEM_LOGIN_REQUIRED")));
+        banks.service.sync_banks().await.unwrap();
+        *banks.api.item_error.lock().unwrap() = Some(item_error("ITEM_LOGIN_REQUIRED"));
+
+        let expired = banks.service.list_connections().await.unwrap().remove(0);
+        assert_eq!(expired.status, BankConnectionStatus::ReconnectRequired);
+
+        let id = banks.service.start_repair(&expired.id, "local").await.unwrap();
+        (banks, expired, id)
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_repairs_the_same_connection_and_syncs_from_its_cursor() {
+        let (Banks { service, api, .. }, expired, id) = expired_bank().await;
+        assert!(service.sign_in_url(&id).is_ok());
+        assert_eq!(service.check_sign_in(&id).await.unwrap(), BankSignInStatus::Waiting);
+
+        finish_sign_in(&api);
+        *api.item_error.lock().unwrap() = None;
+        let exchanged = api.exchanged_public_tokens.lock().unwrap().len();
+
+        let BankSignInStatus::Repaired { connection } = service.check_sign_in(&id).await.unwrap() else {
+            panic!("expected a repaired bank");
+        };
+
+        let expected = BankConnection {
+            status: BankConnectionStatus::Connected,
+            ..expired
+        };
+        assert_eq!(connection, expected);
+        assert_eq!(service.list_connections().await.unwrap(), [expected]);
+        assert_eq!(api.exchanged_public_tokens.lock().unwrap().len(), exchanged);
+
+        let cursors = api.sync_cursors("access-sandbox-1");
+        service.sync_banks().await.unwrap();
+        let resumed = api.sync_cursors("access-sandbox-1");
+        assert_eq!(resumed.last(), cursors.last());
+        assert!(resumed.last().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_repair_leaves_the_bank_needing_sign_in() {
+        let (Banks { service, api, .. }, expired, left) = expired_bank().await;
+
+        api.set_link_sessions(|| vec![link_session(true, None)]);
+        assert_eq!(service.check_sign_in(&left).await.unwrap(), BankSignInStatus::Canceled);
+
+        finish_sign_in(&api);
+        let still_broken = service.start_repair(&expired.id, "local").await.unwrap();
+        assert!(matches!(
+            service.check_sign_in(&still_broken).await.unwrap(),
+            BankSignInStatus::Failed { .. }
+        ));
+
+        api.set_link_sessions(Vec::new);
+        let canceled = service.start_repair(&expired.id, "local").await.unwrap();
+        assert_eq!(service.cancel_sign_in(&canceled).await, BankSignInStatus::Canceled);
+
+        assert_eq!(service.list_connections().await.unwrap(), [expired]);
+    }
+
+    #[tokio::test]
+    async fn a_bank_disconnected_during_its_repair_ends_the_sign_in() {
+        let (Banks { service, api, .. }, expired, id) = expired_bank().await;
+        service.disconnect_bank(&expired.id).await.unwrap();
+        finish_sign_in(&api);
+
+        assert!(matches!(
+            service.check_sign_in(&id).await.unwrap(),
+            BankSignInStatus::Failed { message } if message.contains("no longer connected")
+        ));
+        assert!(service.list_connections().await.unwrap().is_empty());
+        assert!(service.start_repair(&expired.id, "local").await.is_err());
     }
 
     #[tokio::test]
     async fn connecting_a_bank_saves_it_with_its_accounts() {
         let Banks { service, store, .. } = configured().await;
 
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
 
         assert_eq!(connection.external_id, "item-1");
         assert_eq!(
@@ -733,7 +881,11 @@ mod tests {
 
     async fn connected() -> (Banks, BankConnection) {
         let banks = configured().await;
-        let connection = banks.service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = banks
+            .service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         (banks, connection)
     }
 
@@ -1043,10 +1195,13 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let first = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let first = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         api.reuses_item.store(true, Ordering::SeqCst);
 
-        let duplicate = service.connect_bank(&link("public-sandbox-2")).await;
+        let duplicate = service.connect_bank(&finished_sign_in("public-sandbox-2")).await;
 
         assert!(duplicate.is_err());
         assert!(secrets
@@ -1063,7 +1218,10 @@ mod tests {
         let Banks { service, .. } = configured().await;
         assert!(service.list_connections().await.unwrap().is_empty());
 
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
 
         assert_eq!(service.list_connections().await.unwrap(), [connection]);
     }
@@ -1085,7 +1243,10 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
 
@@ -1113,7 +1274,10 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         api.remove_unreachable.store(true, Ordering::SeqCst);
 
         assert!(service.disconnect_bank(&connection.id).await.is_err());
@@ -1127,7 +1291,10 @@ mod tests {
         let Banks {
             service, api, store, ..
         } = configured().await;
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         api.remove_finds_no_item.store(true, Ordering::SeqCst);
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
@@ -1145,7 +1312,10 @@ mod tests {
             secrets,
             store,
         } = configured().await;
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         keys.update_settings(&no_plaid_keys()).await.unwrap();
 
         let result = service.disconnect_bank(&connection.id).await.unwrap();
@@ -1159,7 +1329,10 @@ mod tests {
     #[tokio::test]
     async fn bank_from_another_environment_is_removed_with_that_environments_secret() {
         let Banks { service, keys, api, .. } = configured().await;
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         keys.update_settings(&plaid_keys(PlaidEnvironment::Production, "production-secret"))
             .await
             .unwrap();
@@ -1179,7 +1352,10 @@ mod tests {
             store,
             ..
         } = configured().await;
-        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
+        let connection = service
+            .connect_bank(&finished_sign_in("public-sandbox-1"))
+            .await
+            .unwrap();
         keys.update_settings(&plaid_keys(PlaidEnvironment::Production, "production-secret"))
             .await
             .unwrap();
@@ -1432,7 +1608,10 @@ mod tests {
     #[tokio::test]
     async fn a_bank_that_needs_sign_in_is_marked_and_the_others_still_sync() {
         let (Banks { service, api, .. }, first, _) = synced_checking().await;
-        let second = service.connect_bank(&link("public-sandbox-2")).await.unwrap();
+        let second = service
+            .connect_bank(&finished_sign_in("public-sandbox-2"))
+            .await
+            .unwrap();
         service
             .add_accounts(&second.id, &[new_account(&second.accounts[0])])
             .await
