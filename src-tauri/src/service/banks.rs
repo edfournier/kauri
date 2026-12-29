@@ -3,15 +3,18 @@ use std::sync::Arc;
 use futures_util::future::join_all;
 use uuid::Uuid;
 
+use super::bank_links::{BankLinkSession, BankLinkSessions};
 use super::dates::{days_before, now_timestamp, today};
 use super::optional_text;
 use super::sync::{load_snapshot, plan_sync, SyncCounts};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     Account, BankAccount, BankAccountChanges, BankAccountKind, BankAccountTarget, BankConnection, BankConnectionStatus,
-    BankDisconnection, BankLinkResult, BankLinkStart, BankProviderKind, BankSyncFailure, BankSyncResult,
+    BankDisconnection, BankLinkProgress, BankProviderKind, BankSyncFailure, BankSyncResult,
 };
-use crate::providers::{BankChanges, BankProviderAdapter, BankSyncError, LinkedBank, ReportedBankAccount};
+use crate::providers::{
+    BankChanges, BankLinkOutcome, BankProviderAdapter, BankSyncError, FinishedBankLink, LinkedBank, ReportedBankAccount,
+};
 use crate::store::{
     AccountRename, AccountStore, BankAccountLinks, BankConnectionStore, BankLinkUpdate, TransactionStore,
 };
@@ -25,6 +28,7 @@ pub struct BankService {
     connections: Arc<dyn BankConnectionStore>,
     accounts: Arc<dyn AccountStore>,
     transactions: Arc<dyn TransactionStore>,
+    links: BankLinkSessions,
 }
 
 fn bank_account_name(name: &str) -> String {
@@ -91,6 +95,7 @@ impl BankService {
             connections,
             accounts,
             transactions,
+            links: BankLinkSessions::default(),
         }
     }
 
@@ -106,12 +111,79 @@ impl BankService {
             .ok_or_else(|| AppError::internal(format!("no {} provider is set up", kind.as_str())))
     }
 
-    pub async fn start_link(&self, kind: BankProviderKind, client_user_id: &str) -> AppResult<BankLinkStart> {
-        self.provider(kind)?.start_link(client_user_id).await
+    pub async fn start_link(&self, kind: BankProviderKind, client_user_id: &str) -> AppResult<String> {
+        let link = self.provider(kind)?.start_link(client_user_id).await?;
+
+        if !link.url.starts_with("https://") {
+            return Err(AppError::internal("the bank provider's sign-in page isn't secure"));
+        }
+        Ok(self.links.insert(link))
     }
 
-    pub async fn connect_bank(&self, link: &BankLinkResult) -> AppResult<BankConnection> {
-        let provider = self.provider(link.kind())?;
+    pub fn link_url(&self, id: &str) -> AppResult<String> {
+        self.links
+            .find(id)
+            .filter(|session| session.ended.get().is_none() && !session.link.has_expired())
+            .map(|session| session.link.url.clone())
+            .ok_or_else(|| AppError::new("That sign-in is over. Connect the bank again."))
+    }
+
+    pub async fn check_link(&self, id: &str) -> AppResult<BankLinkProgress> {
+        let Some(session) = self.links.find(id) else {
+            return Ok(BankLinkProgress::Expired);
+        };
+
+        let _checking = session.checking.lock().await;
+        if let Some(progress) = session.ended.get() {
+            return Ok(progress.clone());
+        }
+
+        let progress = match self.link_progress(&session).await {
+            Ok(BankLinkProgress::Waiting) | Err(_) if session.link.has_expired() => BankLinkProgress::Expired,
+            progress => progress?,
+        };
+
+        if progress == BankLinkProgress::Waiting {
+            return Ok(progress);
+        }
+        Ok(session.ended.get_or_init(|| progress).clone())
+    }
+
+    /// Checks one last time, because the user may have just finished: dropping the link then would leave a bank
+    /// connected at the provider that Kauri knows nothing about.
+    pub async fn cancel_link(&self, id: &str) -> BankLinkProgress {
+        let Some(session) = self.links.find(id) else {
+            return BankLinkProgress::Canceled;
+        };
+
+        let _checking = session.checking.lock().await;
+        if let Some(progress) = session.ended.get() {
+            return progress.clone();
+        }
+
+        let progress = match self.link_progress(&session).await {
+            Ok(BankLinkProgress::Waiting) | Err(_) => BankLinkProgress::Canceled,
+            Ok(progress) => progress,
+        };
+        session.ended.get_or_init(|| progress).clone()
+    }
+
+    async fn link_progress(&self, session: &BankLinkSession) -> AppResult<BankLinkProgress> {
+        let provider = self.provider(session.link.provider.kind())?;
+
+        Ok(match provider.check_link(&session.link).await? {
+            BankLinkOutcome::Waiting => BankLinkProgress::Waiting,
+            BankLinkOutcome::Canceled => BankLinkProgress::Canceled,
+            BankLinkOutcome::Failed(message) => BankLinkProgress::Failed { message },
+            BankLinkOutcome::Finished(link) => match self.connect_bank(&link).await {
+                Ok(connection) => BankLinkProgress::Connected { connection },
+                Err(error) => BankLinkProgress::Failed { message: error.message },
+            },
+        })
+    }
+
+    async fn connect_bank(&self, link: &FinishedBankLink) -> AppResult<BankConnection> {
+        let provider = self.provider(link.provider.kind())?;
 
         let id = Uuid::new_v4().to_string();
         let linked = provider.complete_link(&id, link).await?;
@@ -341,17 +413,16 @@ mod tests {
     use crate::models::BankProvider;
     use crate::models::{
         AccountType, BankAccount, BankAccountChoice, BankConnectionStatus, ExistingAccountForBank, FinanceTransaction,
-        NewAccountFromBank, PlaidEnvironment, PlaidLinkSuccess, SettingId, TransactionOwnership, TransactionSource,
-        TransactionStatus,
+        NewAccountFromBank, PlaidEnvironment, SettingId, TransactionOwnership, TransactionSource, TransactionStatus,
     };
     use crate::models::{TransactionClassification, TransactionDetails};
     use crate::providers::plaid::fake::{
-        api_error, clear, keyring, no_plaid_keys, plaid_keys, plaid_settings, plaid_transaction, sync_page,
-        FakePlaidApi,
+        added_item, api_error, clear, keyring, link_session, no_plaid_keys, plaid_keys, plaid_settings,
+        plaid_transaction, sync_page, FakePlaidApi,
     };
     use crate::providers::plaid::{PlaidCredentialSource, PlaidError, PlaidProvider};
-    use crate::secrets::SecretKey;
     use crate::secrets::{KeyringSecretStore, SecretStore};
+    use crate::secrets::{Secret, SecretKey};
     use crate::service::dates::days_after;
     use crate::service::SettingsService;
     use crate::service::TransactionService;
@@ -401,30 +472,181 @@ mod tests {
         banks
     }
 
-    fn link(public_token: &str) -> BankLinkResult {
-        BankLinkResult::Plaid(PlaidLinkSuccess {
-            public_token: public_token.into(),
+    fn link(public_token: &str) -> FinishedBankLink {
+        FinishedBankLink {
+            provider: BankProvider::Plaid {
+                environment: PlaidEnvironment::Sandbox,
+            },
+            token: Secret::new(public_token),
             institution_id: Some("ins_109508".into()),
             institution_name: Some("  First Platypus Bank ".into()),
-        })
+        }
+    }
+
+    async fn started() -> (Banks, String) {
+        let banks = configured().await;
+        let id = banks
+            .service
+            .start_link(BankProviderKind::Plaid, "local")
+            .await
+            .unwrap();
+        (banks, id)
+    }
+
+    fn finish_link(api: &FakePlaidApi) {
+        api.set_link_sessions(|| vec![link_session(true, Some(added_item("public-sandbox-1")))]);
     }
 
     #[tokio::test]
     async fn starts_a_link_with_the_chosen_provider_for_the_given_user() {
         let Banks { service, api, .. } = configured().await;
 
-        let start = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        let id = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
 
-        let BankLinkStart::Plaid(token) = start;
-        assert_eq!(token.link_token, "link-sandbox-token");
+        assert_eq!(
+            service.link_url(&id).unwrap(),
+            "https://secure.plaid.test/link-sandbox-token"
+        );
+        assert!(service.link_url("missing").is_err());
         assert_eq!(api.link_requests.lock().unwrap()[0].1.client_user_id, "local");
+    }
+
+    #[tokio::test]
+    async fn a_link_waits_for_the_user_then_connects_the_bank() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            id,
+        ) = started().await;
+
+        assert_eq!(service.check_link(&id).await.unwrap(), BankLinkProgress::Waiting);
+
+        finish_link(&api);
+        let BankLinkProgress::Connected { connection } = service.check_link(&id).await.unwrap() else {
+            panic!("expected a connected bank");
+        };
+
+        assert_eq!(connection.institution_name.as_deref(), Some("First Platypus Bank"));
+        assert_eq!(
+            store.list_bank_connections().await.unwrap(),
+            std::slice::from_ref(&connection)
+        );
+        assert!(service.link_url(&id).is_err());
+
+        let connected = BankLinkProgress::Connected { connection };
+        assert_eq!(service.check_link(&id).await.unwrap(), connected);
+        assert_eq!(service.cancel_link(&id).await, connected);
+        assert_eq!(api.exchanged_public_tokens.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn overlapping_checks_connect_the_bank_once() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            id,
+        ) = started().await;
+        finish_link(&api);
+
+        let (first, second, canceled) = tokio::join!(
+            service.check_link(&id),
+            service.check_link(&id),
+            service.cancel_link(&id)
+        );
+
+        let first = first.unwrap();
+        assert!(matches!(first, BankLinkProgress::Connected { .. }));
+        assert_eq!(second.unwrap(), first);
+        assert_eq!(canceled, first);
+        assert_eq!(api.exchanged_public_tokens.lock().unwrap().len(), 1);
+        assert_eq!(store.list_bank_connections().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_link_ends_when_the_user_leaves_or_it_expires() {
+        let (Banks { service, api, .. }, left) = started().await;
+        api.set_link_sessions(|| vec![link_session(true, None)]);
+        assert_eq!(service.check_link(&left).await.unwrap(), BankLinkProgress::Canceled);
+
+        api.set_link_sessions(Vec::new);
+        api.link_lifetime_seconds.store(-1, Ordering::SeqCst);
+        let expired = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        assert!(service.link_url(&expired).is_err());
+        assert_eq!(service.check_link(&expired).await.unwrap(), BankLinkProgress::Expired);
+
+        let unreachable = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        api.link_check_fails.store(true, Ordering::SeqCst);
+        assert_eq!(
+            service.check_link(&unreachable).await.unwrap(),
+            BankLinkProgress::Expired
+        );
+        assert_eq!(service.check_link("missing").await.unwrap(), BankLinkProgress::Expired);
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_keeps_the_link_going() {
+        let (Banks { service, api, .. }, id) = started().await;
+
+        api.link_check_fails.store(true, Ordering::SeqCst);
+        assert!(service.check_link(&id).await.is_err());
+
+        api.link_check_fails.store(false, Ordering::SeqCst);
+        finish_link(&api);
+        assert!(matches!(
+            service.check_link(&id).await.unwrap(),
+            BankLinkProgress::Connected { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_bank_that_cannot_be_saved_ends_the_link() {
+        let (
+            Banks {
+                service, api, store, ..
+            },
+            id,
+        ) = started().await;
+        finish_link(&api);
+        api.accounts_fail.store(true, Ordering::SeqCst);
+
+        let failed = service.check_link(&id).await.unwrap();
+        assert!(matches!(failed, BankLinkProgress::Failed { .. }));
+        assert_eq!(service.check_link(&id).await.unwrap(), failed);
+        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
+        assert!(store.list_bank_connections().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn canceling_drops_the_link_unless_the_user_already_finished() {
+        let (Banks { service, api, .. }, waiting) = started().await;
+        assert_eq!(service.cancel_link(&waiting).await, BankLinkProgress::Canceled);
+        assert!(service.link_url(&waiting).is_err());
+
+        finish_link(&api);
+        assert_eq!(service.check_link(&waiting).await.unwrap(), BankLinkProgress::Canceled);
+        assert!(api.exchanged_public_tokens.lock().unwrap().is_empty());
+
+        let offline = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        api.link_check_fails.store(true, Ordering::SeqCst);
+        assert_eq!(service.cancel_link(&offline).await, BankLinkProgress::Canceled);
+        assert!(service.link_url(&offline).is_err());
+
+        api.link_check_fails.store(false, Ordering::SeqCst);
+        let finished = service.start_link(BankProviderKind::Plaid, "local").await.unwrap();
+        finish_link(&api);
+        assert!(matches!(
+            service.cancel_link(&finished).await,
+            BankLinkProgress::Connected { .. }
+        ));
     }
 
     #[tokio::test]
     async fn connecting_a_bank_saves_it_with_its_accounts() {
         let Banks { service, store, .. } = configured().await;
 
-        let connection = service.connect_bank(&link(" public-sandbox-1 ")).await.unwrap();
+        let connection = service.connect_bank(&link("public-sandbox-1")).await.unwrap();
 
         assert_eq!(connection.external_id, "item-1");
         assert_eq!(

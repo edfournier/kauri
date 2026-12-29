@@ -1,11 +1,42 @@
 pub mod plaid;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 
 use crate::error::{AppError, AppResult};
-use crate::models::{
-    BankAccountKind, BankConnection, BankLinkResult, BankLinkStart, BankProvider, BankProviderKind, TransactionStatus,
-};
+use crate::models::{BankAccountKind, BankConnection, BankProvider, BankProviderKind, TransactionStatus};
+use crate::secrets::Secret;
+
+/// A sign-in the user finishes on the provider's own page, at `url`.
+#[derive(Debug)]
+pub struct StartedBankLink {
+    pub provider: BankProvider,
+    pub token: Secret,
+    pub url: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+impl StartedBankLink {
+    pub fn has_expired(&self) -> bool {
+        self.expires_at <= Utc::now()
+    }
+}
+
+#[derive(Debug)]
+pub enum BankLinkOutcome {
+    Waiting,
+    Canceled,
+    Failed(String),
+    Finished(FinishedBankLink),
+}
+
+#[derive(Debug)]
+pub struct FinishedBankLink {
+    pub provider: BankProvider,
+    pub token: Secret,
+    pub institution_id: Option<String>,
+    pub institution_name: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedBank {
@@ -67,8 +98,9 @@ impl From<AppError> for BankSyncError {
 #[async_trait]
 pub trait BankProviderAdapter: Send + Sync {
     fn kind(&self) -> BankProviderKind;
-    async fn start_link(&self, client_user_id: &str) -> AppResult<BankLinkStart>;
-    async fn complete_link(&self, connection_id: &str, link: &BankLinkResult) -> AppResult<LinkedBank>;
+    async fn start_link(&self, client_user_id: &str) -> AppResult<StartedBankLink>;
+    async fn check_link(&self, link: &StartedBankLink) -> AppResult<BankLinkOutcome>;
+    async fn complete_link(&self, connection_id: &str, link: &FinishedBankLink) -> AppResult<LinkedBank>;
     async fn discard(&self, connection_id: &str, bank: &LinkedBank);
     async fn fetch_changes(
         &self,

@@ -1,4 +1,5 @@
 mod accounts;
+mod bank_links;
 mod banks;
 mod budget;
 mod dates;

@@ -5,14 +5,14 @@ import type {
     BankAccountChanges,
     BankConnection,
     BankDisconnection,
+    BankLinkProgress,
+    BankProviderKind,
     BankSyncResult,
     BudgetCategory,
     BudgetCategoryUpdate,
     FinanceTransaction,
     MonthlyPlan,
     NewBudgetCategory,
-    PlaidLinkSuccess,
-    PlaidLinkToken,
     Setting,
     SettingChange,
     TransactionClassification,
@@ -64,8 +64,10 @@ export interface SettingsService {
 
 export interface BankService {
     listConnections(): Promise<BankConnection[]>;
-    createLinkToken(): Promise<PlaidLinkToken>;
-    connectPlaidBank(link: PlaidLinkSuccess): Promise<BankConnection>;
+    startLink(provider: BankProviderKind): Promise<string>;
+    openLink(linkId: string): Promise<void>;
+    checkLink(linkId: string): Promise<BankLinkProgress>;
+    cancelLink(linkId: string): Promise<BankLinkProgress>;
     updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]>;
     syncBanks(): Promise<BankSyncResult>;
     disconnectBank(id: string): Promise<BankDisconnection>;

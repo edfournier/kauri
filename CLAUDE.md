@@ -112,7 +112,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - `contexts/`: the service interfaces and `ServiceProvider`
     - `services/tauri/`: services that call Rust commands
     - `services/stub/`: in-memory demo services for the browser
-    - `hooks/`: TanStack Query hooks, `use-connect-bank.ts`, which runs the Plaid Link flow over them, and `use-notices.ts`, the toast store
+    - `hooks/`: TanStack Query hooks, `use-connect-bank.ts`, which runs a bank sign-in from start to finish, and `use-notices.ts`, the toast store
     - `domain/`: UI-independent logic (money, budget calculations, account helpers)
     - `gen/`: TS bindings generated from Rust, committed and never edited
 - `src-tauri/`: the Tauri shell and all Rust code, in one crate
@@ -133,8 +133,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Stack
 
-- **Frontend:** React, TypeScript, Vite, Tailwind, TanStack Query (server state), TanStack Router (routing), Zustand (client state), lucide-react (icons), Inter (bundled through `@fontsource-variable/inter`) and react-plaid-link (Plaid Link).
-- **Backend:** Tauri and Rust, tokio, sqlx with SQLite, serde, Specta and tauri-specta (TS bindings), async-trait, reqwest with rustls (Plaid), keyring-core with each OS's native credential store, uuid, chrono and futures-util (running bank syncs in parallel).
+- **Frontend:** React, TypeScript, Vite, Tailwind, TanStack Query (server state), TanStack Router (routing), Zustand (client state), lucide-react (icons), and Inter (bundled through `@fontsource-variable/inter`).
+- **Backend:** Tauri and Rust, tokio, sqlx with SQLite, serde, Specta and tauri-specta (TS bindings), async-trait, reqwest with rustls (Plaid), keyring-core with each OS's native credential store, uuid, chrono, open (opening the user's browser) and futures-util (running bank syncs in parallel).
 - **Tests:** tokio and wiremock.
 - Node and Rust are pinned in `mise.toml`.
 
@@ -144,7 +144,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `src/contexts/ServiceContext.ts` defines the `AccountService`, `TransactionService`, `BudgetService`, `SettingsService` and `BankService` interfaces, and `ServiceProvider` injects an implementation. Pages get them through `useServices()`.
 - `main.tsx` picks `src/services/tauri/*` (calls Rust commands) when running inside Tauri, and the in-memory `src/services/stub/*` (demo data, resets on reload) in a plain browser.
 - New data operations must be added to the interface and both implementations.
-- The browser stub can't create link tokens, so connecting a bank needs the desktop app.
+- The browser stub opens no sign-in page. A demo bank connects after a few seconds.
 
 ### Generated Types
 
@@ -177,7 +177,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - `accounts.rs`, `bank_connections.rs`, `categories.rs`, `plans.rs`, `settings.rs` and `transactions.rs` each hold that domain's trait impl, SQL, row mappers and tests.
 - `service/`: all business rules, validation and ID generation.
     - Small services that take `Arc<dyn …Store>` for only the domains they need (traits use `async-trait` so they are object-safe).
-    - `AccountService` (accounts), `BudgetService` (categories, plans), `TransactionService`, `SettingsService` (reading and changing settings) and `BankService` (link tokens, bank connections and syncing), mirroring the TS service interfaces.
+    - `AccountService` (accounts), `BudgetService` (categories, plans), `TransactionService`, `SettingsService` (reading and changing settings) and `BankService` (bank sign-ins, connections and syncing), mirroring the TS service interfaces.
     - Keep rules in `service/`, never in a store implementation.
 - `commands/`: thin `#[tauri::command] #[specta::specta]` wrappers over those services, registered in `lib.rs`.
     - The JS safe-integer cap on money is enforced here, at the Tauri edge, not in services.
@@ -251,18 +251,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Bank Providers
 
 - Bank connections treat each linking service as a provider, and only the code that talks to one knows about it.
-- `providers/mod.rs` defines `BankProviderAdapter`, the trait every bank provider implements, and the neutral types it reports: `LinkedBank` and its `ReportedBankAccount`s when a bank is linked, `BankChanges` when it syncs, and `BankSyncError`.
-- `BankProviderAdapter` has six methods.
+- `providers/mod.rs` defines `BankProviderAdapter`, the trait every bank provider implements, and the neutral types it reports: `StartedBankLink`, `BankLinkOutcome` and `FinishedBankLink` while the user signs in, `LinkedBank` and its `ReportedBankAccount`s when a bank is linked, `BankChanges` when it syncs, and `BankSyncError`.
+- `BankProviderAdapter` has seven methods.
     - `kind`
-    - `start_link`: returns a `BankLinkStart` for the UI to open the provider's sign-in
-    - `complete_link`: takes the `BankLinkResult` the sign-in returned
+    - `start_link`: returns a `StartedBankLink`, with the page the user signs in on and a token to check it with
+    - `check_link`: whether the user is still signing in, left, or finished
+    - `complete_link`: turns a `FinishedBankLink` into a `LinkedBank`
     - `discard`: undoes a link whose save failed
     - `fetch_changes`
     - `remove`
-- `BankLinkStart` and `BankLinkResult` have one variant per provider. The UI still assumes Plaid, so the Plaid commands wrap them at the edge.
 - `service/banks.rs` is the provider-neutral `BankService` (listing, connecting, choosing accounts, syncing, disconnecting). It takes a list of providers, picks one by `BankProviderKind` and calls it through `BankProviderAdapter`, so only the provider's own folder knows about it.
+- `service/bank_links.rs` holds the sign-ins in progress, in memory. A web server would keep them in its database, per user, by replacing this file.
 - `service/sync.rs` holds the provider-neutral import rules.
-- `BankService` holds no lock of its own. Syncs are kept safe by the database (see Syncing Banks), and Manage's link writes only apply if each link is still what the service read.
+- `BankService` holds no lock over saved data (only one per sign-in, so it connects once). Syncs are kept safe by the database (see Syncing Banks), and Manage's link writes only apply if each link is still what the service read.
 
 ### Plaid
 
@@ -274,7 +275,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - `credentials.rs`: `PlaidCredentialSource`.
     - `settings.rs`: `PlaidSettingRules`, the rules for the Plaid settings.
     - `mod.rs`: the shared error translation and country codes.
-- Kauri only reads from Plaid. Every `PlaidApi` call and every link product (`PlaidProduct`) reads data, except the calls that manage the connection itself: creating link tokens, exchanging the public token and removing an Item.
+- Kauri only reads from Plaid. Every `PlaidApi` call and every link product (`PlaidProduct`) reads data, except the calls that manage the connection itself: creating and checking link tokens, exchanging the public token and removing an Item.
 - Never add a call or product that moves money or exposes what's needed to move it, such as Auth, Transfer or Payment Initiation.
 - `PlaidApi` has one method per Plaid call, each taking `&PlaidCredentials` because the user's keys can change at runtime.
 - `HttpPlaidClient` uses reqwest with rustls, sends credentials as `PLAID-CLIENT-ID`/`PLAID-SECRET` headers and pins `Plaid-Version`.
@@ -320,7 +321,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Linked accounts are grouped by bank (`BankGroup`), with each bank's actions in its group (Manage, Disconnect). Linked accounts can be edited but not deleted there.
 - Manual and unlinked accounts are listed under Manual, where they can be deleted.
 - Add account offers Manual or, once Plaid credentials are set, Plaid.
-- Plaid opens Plaid Link through `hooks/use-connect-bank.ts`, then `BankAccountPicker` lists the bank's accounts (name, account number, type suggested from `BankAccountKind` in `domain/accounts.ts`). Each can be added as a new account, linked to an existing unlinked account, or skipped.
+- Plaid opens in the user's browser while `BankLinkDialog` waits, with Open again and Cancel. A click outside it doesn't close it. Then `BankAccountPicker` lists the bank's accounts (name, account number, type suggested from `BankAccountKind` in `domain/accounts.ts`). Each can be added as a new account, linked to an existing unlinked account, or skipped.
 - The type isn't chosen in the picker. A new account takes the suggested type, a linked existing account keeps its own, and Edit changes it later.
 - Manage opens the same picker later, showing each account as it is. Unticking a linked one unlinks it on Save, and ticking an unlinked one adds it as a new account or links it to any unlinked account.
 - Loan and investment accounts are left out of the picker without any note saying so.
@@ -359,8 +360,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Connecting a Bank
 
-- `create_plaid_link_token` asks the Plaid provider for a `BankLinkStart` (a Plaid Link token).
-- `connect_plaid_bank` hands Link's result to the provider as a `BankLinkResult`. For Plaid, that exchanges Link's public token, fetches accounts and stores the token.
+- The user signs in on the provider's own page in their browser, never inside Kauri. Banks with their own sign-in (OAuth) work there, and so do password managers and passkeys. For Plaid that page is Hosted Link.
+- Four commands run a sign-in, whichever the provider. The UI only gets its ID, never the provider's tokens or the page's address.
+    - `start_bank_link` asks the provider for a sign-in page.
+    - `open_bank_link` opens it in the browser. A web app would open a tab in its `BankService` instead.
+    - `check_bank_link`, which the UI calls every 3 seconds, reports a `BankLinkProgress`. When the user has finished, it connects the bank. Overlapping checks connect it once, and a check that fails can be repeated. How a sign-in ended is kept until it expires, so a late check or cancel gets the same answer.
+    - `cancel_bank_link` checks one last time, so a bank the user just connected isn't lost, then ends the sign-in.
+- A sign-in keeps the Plaid environment it started in.
+- Kauri can't tell when the user closes the browser tab, so the dialog waits until they cancel or the page expires (30 minutes).
+- Closing Kauri forgets the sign-in. A user who finishes afterwards leaves a Plaid Item that Kauri doesn't know about.
+- To connect a finished sign-in, Plaid's adapter exchanges the public token, fetches accounts and stores the access token.
 - `BankService` then builds the connection (IDs, status, timestamps, trimmed institution names) and inserts it with every account and no Kauri accounts.
 - If any Plaid step after the exchange fails, the Plaid Item is removed. If the insert fails, the provider's `discard` removes the Item and the token.
 

@@ -9,9 +9,17 @@ type ModalProps = {
     children: ReactNode;
     onClose: () => void;
     width?: string;
+    closeOnOutsideClick?: boolean;
 };
 
-export function Modal({ title, description, children, onClose, width = "max-w-lg" }: ModalProps) {
+export function Modal({
+    title,
+    description,
+    children,
+    onClose,
+    width = "max-w-lg",
+    closeOnOutsideClick = true,
+}: ModalProps) {
     const titleId = useId();
     const panelRef = useRef<HTMLElement>(null);
 
@@ -37,7 +45,7 @@ export function Modal({ title, description, children, onClose, width = "max-w-lg
         <div
             className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-tint/35 p-4 backdrop-blur-[2px]"
             onMouseDown={(event) => {
-                if (event.target === event.currentTarget) {
+                if (closeOnOutsideClick && event.target === event.currentTarget) {
                     onClose();
                 }
             }}
