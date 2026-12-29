@@ -1,6 +1,6 @@
 use crate::{
-    Account, AppError, AppResult, BankAccountChanges, BankConnection, BankDisconnection, BankLinkProgress,
-    BankProviderKind, BankSyncResult,
+    Account, AppError, AppResult, BankAccountChanges, BankConnection, BankDisconnection, BankProviderKind,
+    BankSignInStatus, BankSyncResult,
 };
 use tauri::State;
 
@@ -16,14 +16,20 @@ pub async fn list_bank_connections(service: State<'_, BankService>) -> AppResult
 
 #[tauri::command]
 #[specta::specta]
-pub async fn start_bank_link(service: State<'_, BankService>, provider: BankProviderKind) -> AppResult<String> {
-    service.start_link(provider, LOCAL_USER_ID).await
+pub async fn start_bank_sign_in(service: State<'_, BankService>, provider: BankProviderKind) -> AppResult<String> {
+    service.start_sign_in(provider, LOCAL_USER_ID).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn open_bank_link(service: State<'_, BankService>, id: String) -> AppResult<()> {
-    let url = service.link_url(&id)?;
+pub async fn start_bank_repair(service: State<'_, BankService>, connection_id: String) -> AppResult<String> {
+    service.start_repair(&connection_id, LOCAL_USER_ID).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_bank_sign_in(service: State<'_, BankService>, id: String) -> AppResult<()> {
+    let url = service.sign_in_url(&id)?;
 
     open::that_detached(url).map_err(|error| {
         eprintln!("couldn't open the browser: {error}");
@@ -33,14 +39,14 @@ pub async fn open_bank_link(service: State<'_, BankService>, id: String) -> AppR
 
 #[tauri::command]
 #[specta::specta]
-pub async fn check_bank_link(service: State<'_, BankService>, id: String) -> AppResult<BankLinkProgress> {
-    service.check_link(&id).await
+pub async fn check_bank_sign_in(service: State<'_, BankService>, id: String) -> AppResult<BankSignInStatus> {
+    service.check_sign_in(&id).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn cancel_bank_link(service: State<'_, BankService>, id: String) -> AppResult<BankLinkProgress> {
-    Ok(service.cancel_link(&id).await)
+pub async fn cancel_bank_sign_in(service: State<'_, BankService>, id: String) -> AppResult<BankSignInStatus> {
+    Ok(service.cancel_sign_in(&id).await)
 }
 
 #[tauri::command]

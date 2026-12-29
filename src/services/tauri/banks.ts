@@ -8,20 +8,24 @@ export class TauriBankService implements BankService {
         return call(commands.listBankConnections());
     }
 
-    startLink(provider: BankProviderKind) {
-        return call(commands.startBankLink(provider));
+    startSignIn(provider: BankProviderKind) {
+        return call(commands.startBankSignIn(provider));
     }
 
-    async openLink(linkId: string) {
-        await call(commands.openBankLink(linkId));
+    startRepair(connectionId: string) {
+        return call(commands.startBankRepair(connectionId));
     }
 
-    checkLink(linkId: string) {
-        return call(commands.checkBankLink(linkId));
+    async openSignIn(signInId: string) {
+        await call(commands.openBankSignIn(signInId));
     }
 
-    cancelLink(linkId: string) {
-        return call(commands.cancelBankLink(linkId));
+    checkSignIn(signInId: string) {
+        return call(commands.checkBankSignIn(signInId));
+    }
+
+    cancelSignIn(signInId: string) {
+        return call(commands.cancelBankSignIn(signInId));
     }
 
     updateBankAccounts(connectionId: string, changes: BankAccountChanges) {

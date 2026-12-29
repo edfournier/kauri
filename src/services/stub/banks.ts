@@ -5,7 +5,7 @@ import type {
     BankAccountChanges,
     BankConnection,
     BankDisconnection,
-    BankLinkProgress,
+    BankSignInStatus,
     BankSyncResult,
     PlaidEnvironment,
 } from "../../gen/bindings";
@@ -51,13 +51,31 @@ const demoBank: BankConnection = {
     ],
 };
 
-type DemoLink = { environment: PlaidEnvironment; checks: number };
+const demoBankNeedingSignIn: BankConnection = {
+    id: "demo-credit-union",
+    provider: { kind: "plaid", environment: "sandbox" },
+    externalId: "item-demo-credit-union",
+    institutionName: "Example Credit Union",
+    status: "reconnect_required",
+    createdAt: "2026-01-05T12:00:00Z",
+    accounts: [
+        demoBankAccount("demo-credit-union", "savings", {
+            name: "Rainy day savings",
+            mask: "2468",
+            kind: "savings",
+        }),
+    ],
+};
 
-const CHECKS_BEFORE_CONNECTING = 2;
+type DemoSignIn = { checks: number } & (
+    { purpose: "new bank"; environment: PlaidEnvironment } | { purpose: "repair"; connectionId: string }
+);
+
+const CHECKS_BEFORE_FINISHING = 2;
 
 export class StubBankService implements BankService {
-    private connections: BankConnection[] = [demoBank];
-    private links = new Map<string, DemoLink>();
+    private connections: BankConnection[] = [demoBank, demoBankNeedingSignIn];
+    private signIns = new Map<string, DemoSignIn>();
 
     constructor(private readonly settings: StubSettingsService) {}
 
@@ -69,37 +87,62 @@ export class StubBankService implements BankService {
         }));
     }
 
-    async startLink(): Promise<string> {
+    async startSignIn(): Promise<string> {
         await pause();
         const id = crypto.randomUUID();
-        this.links.set(id, { environment: this.requireEnvironment(), checks: 0 });
+        this.signIns.set(id, { purpose: "new bank", environment: this.requireEnvironment(), checks: 0 });
         return id;
     }
 
-    async openLink(): Promise<void> {
+    async startRepair(connectionId: string): Promise<string> {
+        await pause();
+        if (!this.connections.some((connection) => connection.id === connectionId)) {
+            throw new Error("That bank is no longer connected.");
+        }
+
+        const id = crypto.randomUUID();
+        this.signIns.set(id, { purpose: "repair", connectionId, checks: 0 });
+        return id;
+    }
+
+    async openSignIn(): Promise<void> {
         await pause();
     }
 
-    async checkLink(linkId: string): Promise<BankLinkProgress> {
+    async checkSignIn(signInId: string): Promise<BankSignInStatus> {
         await pause();
-        const link = this.links.get(linkId);
-        if (!link) {
-            return { status: "expired" };
+        const signIn = this.signIns.get(signInId);
+        if (!signIn) {
+            return { kind: "expired" };
         }
 
-        link.checks += 1;
-        if (link.checks <= CHECKS_BEFORE_CONNECTING) {
-            return { status: "waiting" };
+        signIn.checks += 1;
+        if (signIn.checks <= CHECKS_BEFORE_FINISHING) {
+            return { kind: "waiting" };
         }
 
-        this.links.delete(linkId);
-        return { status: "connected", connection: this.connectDemoBank(link.environment) };
+        this.signIns.delete(signInId);
+        if (signIn.purpose === "repair") {
+            return this.repairDemoBank(signIn.connectionId);
+        }
+        return { kind: "connected", connection: this.connectDemoBank(signIn.environment) };
     }
 
-    async cancelLink(linkId: string): Promise<BankLinkProgress> {
+    async cancelSignIn(signInId: string): Promise<BankSignInStatus> {
         await pause();
-        this.links.delete(linkId);
-        return { status: "canceled" };
+        this.signIns.delete(signInId);
+        return { kind: "canceled" };
+    }
+
+    private repairDemoBank(connectionId: string): BankSignInStatus {
+        const connection = this.connections.find((item) => item.id === connectionId);
+        if (!connection) {
+            return { kind: "failed", message: "That bank is no longer connected." };
+        }
+
+        const repaired: BankConnection = { ...connection, status: "connected" };
+        this.connections = this.connections.map((item) => (item.id === connectionId ? repaired : item));
+        return { kind: "repaired", connection: repaired };
     }
 
     private connectDemoBank(environment: PlaidEnvironment): BankConnection {
@@ -218,7 +261,14 @@ export class StubBankService implements BankService {
 
     async syncBanks(): Promise<BankSyncResult> {
         await pause();
-        return { banks: this.connections.length, added: 0, updated: 0, matched: 0, removed: 0, failures: [] };
+        const failures = this.connections
+            .filter((connection) => connection.status === "reconnect_required")
+            .map((connection) => ({
+                connectionId: connection.id,
+                institutionName: connection.institutionName,
+                message: "The bank needs you to sign in again.",
+            }));
+        return { banks: this.connections.length, added: 0, updated: 0, matched: 0, removed: 0, failures };
     }
 
     async disconnectBank(id: string): Promise<BankDisconnection> {

@@ -104,6 +104,7 @@ pub trait PlaidApi: Send + Sync {
         credentials: &PlaidCredentials,
         access_token: &Secret,
     ) -> PlaidResult<Vec<PlaidAccount>>;
+    async fn get_item(&self, credentials: &PlaidCredentials, access_token: &Secret) -> PlaidResult<PlaidItem>;
     async fn sync_transactions(
         &self,
         credentials: &PlaidCredentials,
@@ -125,8 +126,18 @@ pub struct LinkTokenRequest {
     pub client_user_id: String,
     pub language: String,
     pub country_codes: Vec<String>,
-    pub products: Vec<PlaidProduct>,
-    pub transactions_days_requested: u16,
+    pub purpose: LinkPurpose,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkPurpose {
+    AddItem {
+        products: Vec<PlaidProduct>,
+        transactions_days_requested: u16,
+    },
+    RepairItem {
+        access_token: Secret,
+    },
 }
 
 #[derive(Debug)]
@@ -139,6 +150,7 @@ pub struct LinkToken {
 #[derive(Debug)]
 pub struct LinkSession {
     pub ended: bool,
+    pub exited: bool,
     pub error: Option<String>,
     pub added_item: Option<LinkAddedItem>,
 }
@@ -154,6 +166,11 @@ pub struct LinkAddedItem {
 pub struct PublicTokenExchange {
     pub access_token: Secret,
     pub item_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlaidItem {
+    pub error: Option<PlaidApiError>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

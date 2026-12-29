@@ -5,7 +5,7 @@ import type {
     BankAccountChanges,
     BankConnection,
     BankDisconnection,
-    BankLinkProgress,
+    BankSignInStatus,
     BankProviderKind,
     BankSyncResult,
     BudgetCategory,
@@ -64,10 +64,11 @@ export interface SettingsService {
 
 export interface BankService {
     listConnections(): Promise<BankConnection[]>;
-    startLink(provider: BankProviderKind): Promise<string>;
-    openLink(linkId: string): Promise<void>;
-    checkLink(linkId: string): Promise<BankLinkProgress>;
-    cancelLink(linkId: string): Promise<BankLinkProgress>;
+    startSignIn(provider: BankProviderKind): Promise<string>;
+    startRepair(connectionId: string): Promise<string>;
+    openSignIn(signInId: string): Promise<void>;
+    checkSignIn(signInId: string): Promise<BankSignInStatus>;
+    cancelSignIn(signInId: string): Promise<BankSignInStatus>;
     updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]>;
     syncBanks(): Promise<BankSyncResult>;
     disconnectBank(id: string): Promise<BankDisconnection>;

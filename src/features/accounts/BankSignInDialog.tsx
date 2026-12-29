@@ -1,18 +1,25 @@
 import { ExternalLink, LoaderCircle } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Modal, ModalFooter } from "../../components/ui/Modal";
+import { bankName } from "../../domain/banks";
+import type { BankConnection } from "../../gen/bindings";
 
-type BankLinkDialogProps = {
+type BankSignInDialogProps = {
+    repairing?: BankConnection;
     canceling: boolean;
     onReopen: () => void;
     onCancel: () => void;
 };
 
-export function BankLinkDialog({ canceling, onReopen, onCancel }: BankLinkDialogProps) {
+export function BankSignInDialog({ repairing, canceling, onReopen, onCancel }: BankSignInDialogProps) {
     return (
         <Modal
-            title="Finish connecting in your browser"
-            description="Plaid opened in your web browser. Choose your bank and sign in there, then come back to pick your accounts."
+            title={repairing ? `Sign in to ${bankName(repairing)} again` : "Finish connecting in your browser"}
+            description={
+                repairing
+                    ? "Plaid opened in your web browser. Sign in to your bank there, then come back to Kauri."
+                    : "Plaid opened in your web browser. Choose your bank and sign in there, then come back to pick your accounts."
+            }
             onClose={canceling ? () => {} : onCancel}
             closeOnOutsideClick={false}
         >

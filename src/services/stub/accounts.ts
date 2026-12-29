@@ -14,6 +14,12 @@ export const accounts: Account[] = [
         accountType: "credit_card",
         link: { connectionId: "demo-bank", institutionName: "Example Bank", mask: "8765" },
     },
+    {
+        id: "savings",
+        name: "Rainy day savings",
+        accountType: "savings",
+        link: { connectionId: "demo-credit-union", institutionName: "Example Credit Union", mask: "2468" },
+    },
     { id: "wallet", name: "Wallet", accountType: "cash" },
 ];
 

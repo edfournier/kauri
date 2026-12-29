@@ -21,7 +21,7 @@ import { AccountList } from "./AccountList";
 import { AddAccountMethodDialog } from "./AddAccountMethodDialog";
 import { BankAccountPicker } from "./BankAccountPicker";
 import { BankGroup } from "./BankGroup";
-import { BankLinkDialog } from "./BankLinkDialog";
+import { BankSignInDialog } from "./BankSignInDialog";
 import { useConnectBank } from "../../hooks/use-connect-bank";
 
 type Editing = { mode: "add" } | { mode: "edit"; account: Account };
@@ -40,7 +40,10 @@ export function AccountsPage() {
     const [picking, setPicking] = useState<Picking>();
     const [deleting, setDeleting] = useState<Account>();
 
-    const connectBank = useConnectBank((connection) => setPicking({ connection, afterConnect: true }));
+    const connectBank = useConnectBank({
+        onConnected: (connection) => setPicking({ connection, afterConnect: true }),
+        onRepaired: () => sync.mutate(),
+    });
 
     const canConnect = plaidConfigured(settings.data ?? []);
     const saveMutation = editing?.mode === "edit" ? mutations.update : mutations.create;
@@ -165,6 +168,8 @@ export function AccountsPage() {
                             <BankGroup
                                 key={connection.id}
                                 connection={connection}
+                                signInDisabled={connectBank.busy}
+                                onSignIn={() => connectBank.repair(connection)}
                                 onManage={() => setPicking({ connection, afterConnect: false })}
                             >
                                 {bankAccounts.length ? (
@@ -219,7 +224,8 @@ export function AccountsPage() {
             )}
 
             {connectBank.waiting && (
-                <BankLinkDialog
+                <BankSignInDialog
+                    repairing={connectBank.repairing}
                     canceling={connectBank.canceling}
                     onReopen={connectBank.reopen}
                     onCancel={connectBank.cancel}

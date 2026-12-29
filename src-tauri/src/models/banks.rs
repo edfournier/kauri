@@ -40,10 +40,11 @@ impl BankProvider {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "status", rename_all = "camelCase")]
-pub enum BankLinkProgress {
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BankSignInStatus {
     Waiting,
     Connected { connection: BankConnection },
+    Repaired { connection: BankConnection },
     Canceled,
     Expired,
     Failed { message: String },

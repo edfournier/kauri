@@ -28,10 +28,11 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<Setting[]>("get_settings", undefined, options),
 	updateSettings: (changes: SettingChange[], options?: InvokeOptions) => __TAURI_INVOKE<Setting[]>("update_settings", { changes }, options),
 	listBankConnections: (options?: InvokeOptions) => __TAURI_INVOKE<BankConnection[]>("list_bank_connections", undefined, options),
-	startBankLink: (provider: BankProviderKind, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_bank_link", { provider }, options),
-	openBankLink: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_bank_link", { id }, options),
-	checkBankLink: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankLinkProgress>("check_bank_link", { id }, options),
-	cancelBankLink: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankLinkProgress>("cancel_bank_link", { id }, options),
+	startBankSignIn: (provider: BankProviderKind, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_bank_sign_in", { provider }, options),
+	startBankRepair: (connectionId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_bank_repair", { connectionId }, options),
+	openBankSignIn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_bank_sign_in", { id }, options),
+	checkBankSignIn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankSignInStatus>("check_bank_sign_in", { id }, options),
+	cancelBankSignIn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankSignInStatus>("cancel_bank_sign_in", { id }, options),
 	updateBankAccounts: (connectionId: string, changes: BankAccountChanges, options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("update_bank_accounts", { connectionId, changes }, options),
 	syncBanks: (options?: InvokeOptions) => __TAURI_INVOKE<BankSyncResult>("sync_banks", undefined, options),
 	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),
@@ -111,11 +112,11 @@ export type BankDisconnection = {
 	removedFromProvider: boolean,
 };
 
-export type BankLinkProgress = { status: "waiting" } | { status: "connected"; connection: BankConnection } | { status: "canceled" } | { status: "expired" } | { status: "failed"; message: string };
-
 export type BankProvider = { kind: "plaid"; environment: PlaidEnvironment };
 
 export type BankProviderKind = "plaid";
+
+export type BankSignInStatus = { kind: "waiting" } | { kind: "connected"; connection: BankConnection } | { kind: "repaired"; connection: BankConnection } | { kind: "canceled" } | { kind: "expired" } | { kind: "failed"; message: string };
 
 export type BankSyncFailure = {
 	connectionId: string,
