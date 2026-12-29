@@ -106,6 +106,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - `src/`: the React app and Vite root (`index.html` is the entry, and the build goes to `dist/`)
     - `features/`: one folder per page (`accounts`, `budget`, `transactions`, `settings`) with its components
+    - `assets/`: `logo.svg`, the one source for the logo in the UI and the app icons
+        - After changing it, run `npm run tauri icon src/assets/logo.svg` and keep only `icon.png`, `icon.icns` and `icon.ico` in `src-tauri/icons/`.
     - `components/ui/`: shared primitives (`Modal`, `ConfirmDialog`, `Toaster`, `FilterDropdown`, ...)
     - `contexts/`: the service interfaces and `ServiceProvider`
     - `services/tauri/`: services that call Rust commands

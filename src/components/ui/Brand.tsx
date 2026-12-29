@@ -1,3 +1,5 @@
+import logo from "../../assets/logo.svg";
+
 type BrandProps = {
     compact?: boolean;
 };
@@ -5,9 +7,7 @@ type BrandProps = {
 export function Brand({ compact = false }: BrandProps) {
     return (
         <div className="flex items-center gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent font-serif text-xl text-accent-soft">
-                k
-            </div>
+            <img src={logo} alt={compact ? "Kauri" : ""} className="size-10 shrink-0" />
             {!compact && <span className="text-sm font-semibold tracking-[0.18em] text-fg uppercase">Kauri</span>}
         </div>
     );
