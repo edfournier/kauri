@@ -22,17 +22,14 @@ React page -> hook (TanStack Query) -> service interface -> Tauri command -> ser
 
 ## Decisions
 
-- **Every layer is replaceable, so Kauri can also run as a web app.** Tauri commands could become an axum API, SQLite could become Postgres, and the keyring a server-side secret store. That's why services depend on traits (`Arc<dyn ...>`), and only the entry points, `commands/` and `services/tauri/` know about Tauri.
+- **Every layer is replaceable.** Services depend on traits (`Arc<dyn ...>`) for storage, secrets and bank providers, and only the entry points, `commands/` and `services/tauri/` know about Tauri.
 - **Services are small.** Each takes only the stores for the domains it needs. They mirror the service interfaces on the TypeScript side.
 - **A setting's rules live with the module that owns it**, not in `service/` (see [Settings and secrets](settings-secrets.md)).
 - **Money is integer cents** everywhere, and months are `YYYY-MM`.
 - **One error type.** Stores and services return `AppError`. `AppError::new` carries a message meant for the user, and `AppError::internal` is for unexpected failures.
 - **Services check rules before writing**, to give a clear message. Database constraints back those checks up.
-
-## Pitfalls
-
-- Amounts reach the UI as JavaScript numbers, so they must stay within its safe integers. Services check amounts the user enters against `MAX_SAFE_CENTS`. A new input for money needs the same check.
-- Anything that identifies the user or the device (such as the end-user ID Plaid needs) comes from the edge. Don't hardcode it in a service.
+- **Amounts must fit JavaScript's safe integers**, because they reach the UI as numbers. Services check amounts the user enters against `MAX_SAFE_CENTS`. A new input for money needs the same check.
+- **Identity comes from the edge.** Services are given anything that identifies the user or the device, such as the end-user ID Plaid needs.
 
 ## Related
 

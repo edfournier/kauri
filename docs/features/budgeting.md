@@ -1,24 +1,27 @@
 # Budgeting
 
-## Categories
+The Budget page compares what you planned for a month with what actually happened, by category. It's meant for a quick look at one month: where you're on track, and where you're over.
 
-- Categories are created by the user and never seeded.
-- Each is an expense or an income category, and names are unique within a kind, ignoring case.
-- They are added, renamed and removed in Manage categories. Removing one leaves its transactions uncategorized and deletes its planned amounts in every month.
+## Setting Up Categories
 
-## Monthly Plans
+Kauri starts with no categories, so your budget only holds what matters to you.
 
-- The user plans an amount per category per month, the same way for income and expenses.
-- A plan is saved only when an amount changes, so opening a month creates nothing.
-- A month with no planned amounts can copy the nonzero amounts of the latest earlier month that has any.
+1. Open Manage categories on the Budget page.
+2. Add categories under expenses or income. A name can be used once in each.
+3. Rename or remove any you like, then Save. Nothing changes until you do.
 
-## What Counts
+Removing a category makes its transactions uncategorized and deletes its planned amounts in every month.
 
-- Transfers are left out of the budget entirely.
-- A categorized transaction counts by its category's kind, not by its sign. A refund in an expense category lowers that category's spending.
-- An uncategorized transaction counts by its sign: money in is income, money out is spending.
+## Planning a Month
 
-## Pitfalls
+- Type a planned amount beside a category. It saves when you leave the field, and only that month changes.
+- Income is planned the same way as expenses, so you can see what should be left over.
+- In a month with no plan yet, Copy last plan fills in the amounts from the most recent earlier month that has one. Most months look alike, so you adjust instead of starting again.
 
-- Don't treat a positive amount as income. Check the category's kind first, or refunds inflate income.
-- Deleting or changing a category affects transactions and budgets, so both must refresh.
+## Reading the Results
+
+The top of the page shows income, spending and the net of the two, each against its plan. The table below shows the same for each category.
+
+- **Categories decide what counts as what.** A refund put in an expense category lowers that category's spending instead of showing up as income.
+- **Uncategorized transactions still count**, so nothing is missing from the totals before you've sorted everything. Money in counts as income and money out as spending, on the Uncategorized line.
+- **[Transfers](transfers.md) don't count.** Moving money between your own accounts is neither income nor spending.

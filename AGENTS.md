@@ -18,33 +18,33 @@ These always apply, whether or not you have read the docs behind them.
 
 ## Docs
 
-`docs/` explains what the code can't say on its own: how the parts fit together, why they were designed that way, how features should behave, and what is easy to break.
+`docs/` explains what the code can't say on its own: how the parts fit together, why they were designed that way and how features should behave.
 
-- `docs/architecture/`: one file per area of the system, with its design, decisions and pitfalls.
-- `docs/features/`: one file per feature or user workflow, with the behavior and rules the user relies on.
+- `docs/architecture/`: one file per area of the system, with its design and decisions, for whoever changes the code.
+- `docs/features/`: one guide per feature or workflow, from the user's perspective. Each says what the feature is for, how to use it and why it works that way.
 
 ### Which to Read
 
-| Working on                                                 | Read                                                       |
-| ---------------------------------------------------------- | ---------------------------------------------------------- |
-| Anything new, or where code belongs                        | `architecture/overview.md`                                 |
-| Service interfaces, queries, caches, client state, routing | `architecture/frontend.md`                                 |
-| Any screen, component, dialog or toast                     | `architecture/design-system.md`                            |
-| Stores, SQL, the schema or a migration                     | `architecture/database.md`                                 |
-| A setting, a secret or the keyring                         | `architecture/settings-secrets.md`, `features/settings.md` |
-| Plaid or another bank provider                             | `architecture/bank-providers.md`                           |
-| How a sync reads and writes data                           | `architecture/bank-sync.md`                                |
-| Tests                                                      | `architecture/testing.md`                                  |
-| Categories, plans, the Budget page                         | `features/budgeting.md`                                    |
-| Accounts, the Accounts page                                | `features/accounts.md`                                     |
-| Transactions, their ownership, the Transactions page       | `features/transactions.md`                                 |
-| Transfers and their links                                  | `features/transfers.md`                                    |
-| Signing in to, repairing or disconnecting a bank           | `features/connecting-banks.md`                             |
-| Choosing bank accounts, importing, matching                | `features/linking-and-syncing.md`                          |
+| Working on                                                 | Read                                                             |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| Anything new, or where code belongs                        | `architecture/overview.md`                                       |
+| Service interfaces, queries, caches, client state, routing | `architecture/frontend.md`                                       |
+| Any screen, component, dialog or toast                     | `architecture/design-system.md`                                  |
+| Stores, SQL, the schema or a migration                     | `architecture/database.md`                                       |
+| A setting, a secret or the keyring                         | `architecture/settings-secrets.md`, `features/settings.md`       |
+| Plaid or another bank provider                             | `architecture/bank-providers.md`                                 |
+| How a sync reads and writes data                           | `architecture/bank-sync.md`                                      |
+| Tests                                                      | `architecture/testing.md`                                        |
+| Categories, plans, the Budget page                         | `features/budgeting.md`                                          |
+| Accounts, the Accounts page                                | `features/accounts.md`, `architecture/database.md`               |
+| Transactions, their ownership, the Transactions page       | `features/transactions.md`, `architecture/database.md`           |
+| Transfers and their links                                  | `features/transfers.md`, `architecture/database.md`              |
+| Signing in to, repairing or disconnecting a bank           | `features/connecting-banks.md`, `architecture/bank-providers.md` |
+| Choosing bank accounts, importing, matching                | `features/linking-and-syncing.md`, `architecture/bank-sync.md`   |
 
 ### How to Use Them
 
-- Before planning a change, read the docs for the areas it touches, including their Pitfalls. Skip the rest.
+- Before planning a change, read the docs for the areas it touches. Skip the rest.
 - If a doc and the code disagree, find out which is right and tell the user. Don't silently follow either.
 
 ### Keeping Docs Current
@@ -53,8 +53,9 @@ A doc that has drifted from the code is worse than none, so docs change with the
 
 - Use your judgment to work out which docs a change affects. Reread those and fix whatever is no longer true, including removing what no longer applies.
 - Moving or renaming a file or type that a doc names means updating the doc and the table above.
-- When a bug or review turns up something easy to get wrong, add it to that doc's Pitfalls.
-- Keep docs high level: designs, decisions, rules and pitfalls, not a walkthrough of the code. If reading the code answers it quickly, leave it out. Lists of methods, columns, commands or files go stale first.
+- Write feature docs for the user: what they do, what they see and the intent behind it. Leave out code and technical decisions, which belong in the architecture docs.
+- Describe what exists, not plans or future state. Those go in `todo.md`.
+- Keep docs high level, not a walkthrough of the code. If reading the code answers it quickly, leave it out. Lists of methods, columns, commands or files go stale first.
 - State each rule in one file and link to it from others.
 - Add to an existing file when the topic fits. A new file needs its own area or workflow, a short lowercase kebab-case name (ideally one or two words) and a row in the table above.
 
@@ -75,7 +76,7 @@ A doc that has drifted from the code is worse than none, so docs change with the
 
 1. **Change.** The user describes a change.
 2. **Questions.** Reach a shared understanding with the user before planning. Don't jump straight to a plan, and don't make assumptions on their behalf.
-    - First read the docs for the area (see Docs) and the relevant code, so you only ask what they can't answer.
+    - First read the docs for the area (see "Docs") and the relevant code, so you only ask what they can't answer.
     - Ask about anything that would change the plan: the goal, scope, behavior, edge cases, design choices and tradeoffs.
     - Give a recommended answer to every question, with a short reason.
     - Wait for the answers, and keep asking until nothing important is open. Then sum up what was agreed.
@@ -84,8 +85,8 @@ A doc that has drifted from the code is worse than none, so docs change with the
 4. **Plan approval.** The user approves the plan or asks for changes. Revise and propose again until it's approved.
 5. **Implement.**
     - Branch from an up-to-date `main` as `<type>/<one-or-two-words>` (e.g. `feat/transaction-import`) and implement the plan.
-    - Update every doc whose component, design or behavior the change touches, in the same branch (see Keeping Docs Current). The change isn't finished until they match.
-    - Run the checks under Code Conventions, then run the tests with `mise run test` and fix any failure before going on.
+    - Update every doc whose component, design or behavior the change touches, in the same branch (see "Keeping Docs Current"). The change isn't finished until they match.
+    - Run the checks under "Code Conventions", then run the tests with `mise run test` and fix any failure before going on.
 6. **Overview.** After each implementation, including every return to step 5, give a concise, high-level overview of the change.
     - Cover the major components added or changed, and how they connect to each other and to the existing code.
     - Note any performance or security considerations, or say there are none.
@@ -101,7 +102,7 @@ A doc that has drifted from the code is worse than none, so docs change with the
     - Use [Conventional Commits](https://www.conventionalcommits.org) for every commit message: `type: summary`, with a type such as `feat`, `fix`, `refactor`, `docs`, `style`, `test` or `chore`.
 10. **Pull request.** Push and open a pull request into `main`.
     - Title it as a Conventional Commit too, so the squashed commit on `main` can use it.
-    - Write the description with the template under Pull Requests.
+    - Write the description with the template under "Pull Requests".
 11. **Merge.** Ask the user to merge, and merge only when they say so, with `gh pr merge --squash`.
 
 ### Pull Requests
@@ -147,7 +148,7 @@ A doc that has drifted from the code is worse than none, so docs change with the
 
 | Path                       | Holds                                                                                                                         |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `docs/`                    | How the app is designed and how its features behave (see Docs)                                                                |
+| `docs/`                    | How the app is designed and how its features behave (see "Docs")                                                              |
 | `src/`                     | The React app and Vite root (`index.html` is the entry, and the build goes to `dist/`)                                        |
 | `src/features/`            | One folder per page (`accounts`, `budget`, `transactions`, `settings`) with its components                                    |
 | `src/components/ui/`       | Shared primitives (`Modal`, `ConfirmDialog`, `Toaster`, `FilterDropdown`, ...)                                                |
