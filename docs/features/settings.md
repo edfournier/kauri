@@ -1,23 +1,22 @@
 # Settings
 
-For how settings are stored, see [Settings and secrets](../architecture/settings-secrets.md).
+Settings is where you give Kauri your Plaid credentials, which it needs to connect to banks. You use your own Plaid account, so your bank data comes from Plaid straight to your computer.
 
-## Plaid Credentials
+## Setting Up Plaid
 
-- Users bring their own Plaid keys: an environment, a client ID and a secret. These are the only settings today.
-- Each environment has its own secret, and the secret field is for the selected one. Switching environment always asks for its secret and saves both together.
-- Plaid counts as configured once all three are set. Until then, Add account doesn't offer it.
-- When a change leaves the selected environment with a client ID and a secret, Kauri checks them with Plaid first and saves only if Plaid accepts them. An incomplete setup saves without a check.
-- Remove credentials clears all of them, in both environments. Banks stay connected but can't sync until the keys are added again.
+1. Choose an environment: Sandbox to try things with test banks, or Production for your real ones.
+2. Enter the client ID and that environment's secret from your Plaid dashboard.
+3. Save. Kauri checks them with Plaid first, so a typing mistake shows up now and not when you connect a bank.
 
-## The Form
+After that, Add account on the Accounts page offers to connect a bank.
 
-- Each section is one form with one Save. Its fields are always editable, with no separate edit mode.
-- Save sends only what changed, and Discard changes goes back to the saved values.
-- The client ID isn't a secret, so it's shown in full. A saved secret shows as a placeholder, and leaving it blank keeps it.
+## Changing Your Credentials
 
-## Pitfalls
+- Edit any field and choose Save. Discard changes goes back to what was saved.
+- Your saved secret is never shown again, only dots in its place. Leave the field blank to keep it, or type a new one to replace it.
+- Each environment has its own secret. Switching always asks for the secret of the one you're switching to.
+- Banks stay in the environment you connected them in, so switching doesn't disturb them.
 
-- Both environments share the client ID, but changing it only checks the selected environment. The other one's saved secret may no longer match, and its banks would then fail to sync.
-- A blank secret field means "unchanged", not "clear it".
-- Connected banks keep the environment they were connected in, so changing the selected one must not break them. The secrets of other environments stay saved for that reason.
+## Removing Your Credentials
+
+Remove credentials clears them for both environments. Your banks and transactions stay, but Kauri can't connect or sync until you add the credentials again.

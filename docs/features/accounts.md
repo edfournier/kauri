@@ -1,34 +1,22 @@
 # Accounts
 
-## Kinds of Account
+Accounts are the places your money sits or moves through: a checking account, a credit card, a cash wallet. Every transaction belongs to one, so you can see where it happened and link the two sides of a [transfer](transfers.md).
 
-Every transaction belongs to an account the user created or added from a bank.
+Kauri tracks what goes in and out of an account, not its balance. It's a budgeting tool, and your bank already shows the balance.
 
-|               | Linked                           | Manual or unlinked         |
-| ------------- | -------------------------------- | -------------------------- |
-| Fed by a bank | Yes                              | No                         |
-| Name          | The provider's, can't be changed | The user's to change       |
-| Type          | Can be changed                   | Can be changed             |
-| Delete        | Not offered                      | Yes, with its transactions |
+## Adding an Account
 
-An unlinked account was once fed by a bank. It keeps its transactions and can be linked again, to any bank account.
+- **By hand:** choose Add account and give it a name and a type. This suits cash, or any account you'd rather not connect.
+- **From a bank:** once your Plaid credentials are in [Settings](settings.md), Add account also offers Connect a bank. See [Connecting banks](connecting-banks.md).
 
-## Accounts Page
+You can't give an account you add or rename by hand a name that's already in use. Two accounts from a bank can still share a name, because Kauri keeps the bank's own names. The account number beside each one tells them apart.
 
-- Linked accounts are grouped by bank, with that bank's actions in its group. The others are listed under Manual.
-- Add account offers a manual account or, once Plaid is set up, connecting a bank.
-- The provider's account number is shown in its own column, never in the name.
+## The Accounts Page
 
-## Decisions
+- Accounts from a bank are grouped under that bank, with its status and its Manage and Disconnect actions.
+- Everything else is under Manual: accounts you added by hand, and accounts a bank used to feed.
 
-- **Kauri tracks transactions, not balances.** Balances aren't stored or shown.
-- **Account names can repeat**, because a provider can report two accounts with the same name. Only a manual create or rename is stopped from taking a name in use, so never identify an account by its name.
+## Changing or Removing an Account
 
-## Pitfalls
-
-- Only the Accounts page keeps a linked account from being deleted. The service doesn't refuse it: the account and its transactions go, and its bank account becomes one that feeds nothing.
-
-## Related
-
-- [Connecting banks](connecting-banks.md)
-- [Linking and syncing](linking-and-syncing.md)
+- **Manual accounts** can be renamed, given another type or deleted. Deleting one also deletes its transactions.
+- **Linked accounts** keep the name the bank gave when you connected it, so they're easy to recognize. You can still change the type. To delete one, first [unlink it](linking-and-syncing.md) under Manage. It then moves to Manual with its transactions.

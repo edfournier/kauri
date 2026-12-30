@@ -1,45 +1,33 @@
 # Linking and Syncing
 
-This covers what the user sees. For how a sync stays correct, see [Bank sync](../architecture/bank-sync.md).
+Linking an account tells Kauri which of your bank's accounts to follow. Syncing brings their transactions in. Together they keep Kauri up to date, without duplicates and without losing your categories.
 
 ## Choosing Accounts
 
-- After connecting, and later under Manage, the user picks what each bank account does: feed a new Kauri account, feed an existing unlinked one, or nothing.
-- Any unlinked account can be linked to any bank account. That lets a replaced card, or an account tracked by hand, continue its history.
-- The Kauri account takes the provider's name. A new one takes a suggested type, and an existing one keeps its own.
-- Unlinking keeps the Kauri account and its transactions.
-- Loan and investment accounts can't be added and are left out of the picker.
-- A save that adds accounts starts a sync. Overlapping saves fail instead of overwriting each other.
+Kauri asks which accounts you want after you connect a bank, and you can change your mind later under Manage on the Accounts page. For each account at the bank, you can:
 
-## How Far Back a Link Imports
+- **Add it as a new account.**
+- **Link it to an account you already have**, such as one you tracked by hand or one from a card that was replaced. Its history carries on in the same place, under the bank's name for the account.
+- **Leave it out.**
 
-- An account with no transactions imports the last 90 days.
-- One that has transactions starts 7 days before its newest, ignoring future-dated ones. Matching cleans up the overlap.
+Unselecting a linked account under Manage unlinks it. It moves to Manual with all its transactions. If you link it to the same bank account again, the bank's details replace any edits you made to its transactions in between. Your categories stay.
 
-## Importing
+Loan and investment accounts aren't offered, because Kauri doesn't track them.
 
-- Only bank accounts that feed a Kauri account import anything, and only from the link's start date.
-- Imported transactions start uncategorized. The provider's categories aren't stored.
-- An update from the bank keeps the user's category, transfer mark and transfer link.
-- A pending transaction that posts is updated in place.
+## How Far Back It Goes
 
-## Matching
+- A new or empty account starts with the last 90 days.
+- An account that already has transactions picks up from a week before its newest one. The overlap catches anything that was missed.
 
-Matching stops a transaction the user already had from appearing twice.
+## Syncing
 
-- A new bank transaction is matched to one the user owns in the same account, with the same amount and dated within 3 days. The closest date wins, and each is used once.
-- The user's version is kept as it was, category and description included. It only gains the link to the bank's copy.
-- If the bank later removes its copy, only the link goes. The user's transaction stays.
-- When a sync removes a transaction and adds one that matches it, the existing row is kept, with its category. This covers one that returns under a new ID.
+Kauri syncs when you add accounts from a bank, after you sign in to one again, and whenever you choose Sync on the Transactions page. It syncs all your banks at once. If one has a problem, the others still finish, and a message tells you what came in and what went wrong.
 
-## Full Resyncs
+- When the bank updates a transaction, for example when a pending one posts, your category and transfer links are kept.
+- When the bank drops a transaction it had reported, such as a hold that never went through, Kauri removes it too.
 
-Linking an account restarts its whole connection's sync from the beginning.
+## Transactions You Already Entered
 
-- Imported rows the bank no longer reports are removed, but only within the dates it still covers.
+If you've already entered a purchase by hand, a sync shouldn't show it twice. When a bank transaction has the same amount as one of yours in that account, and is dated within 3 days of it, Kauri treats them as the same.
 
-## Pitfalls
-
-- Never delete a matched transaction because the bank removed its copy. The user entered it.
-- A zero amount from the bank means removed, because Kauri's amounts are never zero.
-- A row missing from a full resync may only be older than what the bank still reports. Don't treat it as removed.
+Yours is the one that's kept, with your description, date and category. If the bank later drops its copy, yours stays.
