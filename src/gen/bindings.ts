@@ -33,6 +33,7 @@ export const commands = {
 	openBankSignIn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_bank_sign_in", { id }, options),
 	checkBankSignIn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankSignInStatus>("check_bank_sign_in", { id }, options),
 	cancelBankSignIn: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankSignInStatus>("cancel_bank_sign_in", { id }, options),
+	loadBankAccounts: (connectionId: string, options?: InvokeOptions) => __TAURI_INVOKE<BankConnection>("load_bank_accounts", { connectionId }, options),
 	updateBankAccounts: (connectionId: string, changes: BankAccountChanges, options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("update_bank_accounts", { connectionId, changes }, options),
 	syncBanks: (options?: InvokeOptions) => __TAURI_INVOKE<BankSyncResult>("sync_banks", undefined, options),
 	disconnectBank: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BankDisconnection>("disconnect_bank", { id }, options),

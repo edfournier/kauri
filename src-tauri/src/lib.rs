@@ -57,6 +57,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::open_bank_sign_in,
             commands::check_bank_sign_in,
             commands::cancel_bank_sign_in,
+            commands::load_bank_accounts,
             commands::update_bank_accounts,
             commands::sync_banks,
             commands::disconnect_bank,

@@ -32,6 +32,11 @@ export function useBankMutations() {
 
     const queryClient = useQueryClient();
 
+    const loadAccounts = useMutation({
+        mutationFn: (connectionId: string) => banks.loadBankAccounts(connectionId),
+        onSuccess: () => refreshBanks(queryClient),
+    });
+
     const updateAccounts = useMutation({
         mutationFn: ({ connectionId, changes }: { connectionId: string; changes: BankAccountChanges }) =>
             banks.updateBankAccounts(connectionId, changes),
@@ -55,5 +60,5 @@ export function useBankMutations() {
         onSuccess: () => refreshBanks(queryClient),
     });
 
-    return { updateAccounts, sync, disconnect };
+    return { loadAccounts, updateAccounts, sync, disconnect };
 }

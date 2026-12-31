@@ -140,7 +140,7 @@ export function TransactionDialog({
     return (
         <Modal
             title={transaction ? "Edit transaction" : "Add a transaction"}
-            description="For a refund, choose Money in and the expense category it came back to. For money moved between your own accounts, choose Transfer."
+            description='For a refund, press "Money in" and choose the expense category it came back to. For money moved between your own accounts, choose "Transfer" as the category.'
             onClose={onClose}
         >
             <form onSubmit={submit} className="space-y-5">

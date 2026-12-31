@@ -51,6 +51,12 @@ pub async fn cancel_bank_sign_in(service: State<'_, BankService>, id: String) ->
 
 #[tauri::command]
 #[specta::specta]
+pub async fn load_bank_accounts(service: State<'_, BankService>, connection_id: String) -> AppResult<BankConnection> {
+    service.load_accounts(&connection_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn update_bank_accounts(
     service: State<'_, BankService>,
     connection_id: String,

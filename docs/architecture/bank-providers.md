@@ -14,7 +14,8 @@
 - **Checks on a sign-in can overlap or repeat.** It must connect its bank only once, and a late check or cancel must get the same answer. Canceling checks one last time, so a bank the user just connected isn't lost.
 - Kauri can't tell when the user closes the browser tab, so don't design a flow that waits for it.
 - A finished link session only shows that the user completed it, not that the bank works. A repair counts only once the Item itself reports no error.
-- **Plaid can hold a connection Kauri doesn't know about.** This happens when the user finishes a sign-in Kauri has forgotten or canceled, or when connecting fails and the token exchange or the cleanup fails too.
+- **Once the token is exchanged, the connection is used up, so keep it.** Kauri saves the access token first, then the connection, then loads its accounts. If the accounts don't load, the connection stays without any until Manage loads them. Kauri removes it at the provider only when the token or the connection can't be saved, because it could never sync or disconnect it.
+- **Plaid can hold a connection Kauri doesn't know about.** This happens when the user finishes a sign-in Kauri has forgotten or canceled, when the reply to the token exchange is lost, or when connecting fails and the cleanup fails too.
 
 ## Plaid
 

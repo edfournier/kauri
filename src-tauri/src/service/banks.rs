@@ -72,11 +72,7 @@ fn new_connection(id: &str, linked: &LinkedBank) -> BankConnection {
         status: BankConnectionStatus::Connected,
         created_at: now_timestamp(),
         last_synced_at: None,
-        accounts: linked
-            .accounts
-            .iter()
-            .map(|account| new_bank_account(id, account))
-            .collect(),
+        accounts: Vec::new(),
     }
 }
 
@@ -249,7 +245,27 @@ impl BankService {
             provider.discard(&id, &linked).await;
             return Err(error);
         }
-        Ok(connection)
+
+        Ok(self.load_accounts(&id).await.unwrap_or(connection))
+    }
+
+    pub async fn load_accounts(&self, connection_id: &str) -> AppResult<BankConnection> {
+        let connection = self.connected_bank(connection_id).await?;
+        if !connection.accounts.is_empty() {
+            return Ok(connection);
+        }
+
+        let reported = self
+            .provider(connection.provider.kind())?
+            .fetch_accounts(&connection)
+            .await?;
+        let accounts = reported
+            .iter()
+            .map(|account| new_bank_account(&connection.id, account))
+            .collect::<Vec<_>>();
+
+        self.connections.insert_bank_accounts(&accounts).await?;
+        Ok(BankConnection { accounts, ..connection })
     }
 
     pub async fn update_accounts(&self, connection_id: &str, changes: &BankAccountChanges) -> AppResult<Vec<Account>> {
@@ -663,21 +679,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bank_that_cannot_be_saved_ends_the_sign_in() {
+    async fn a_bank_whose_accounts_do_not_load_stays_connected_and_loads_them_later() {
         let (
             Banks {
-                service, api, store, ..
+                service,
+                api,
+                secrets,
+                store,
+                ..
             },
             id,
         ) = started().await;
         finish_sign_in(&api);
         api.accounts_fail.store(true, Ordering::SeqCst);
 
-        let failed = service.check_sign_in(&id).await.unwrap();
-        assert!(matches!(failed, BankSignInStatus::Failed { .. }));
-        assert_eq!(service.check_sign_in(&id).await.unwrap(), failed);
-        assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
-        assert!(store.list_bank_connections().await.unwrap().is_empty());
+        let BankSignInStatus::Connected { connection } = service.check_sign_in(&id).await.unwrap() else {
+            panic!("expected a connected bank");
+        };
+
+        assert!(connection.accounts.is_empty());
+        assert!(api.removed_access_tokens.lock().unwrap().is_empty());
+        assert_eq!(
+            token_for(&secrets, &connection).await.as_deref(),
+            Some("access-sandbox-1")
+        );
+
+        api.accounts_fail.store(false, Ordering::SeqCst);
+        let loaded = service.load_accounts(&connection.id).await.unwrap();
+
+        assert_eq!(loaded.accounts.len(), 4);
+        assert_eq!(store.list_bank_connections().await.unwrap(), [loaded]);
     }
 
     #[tokio::test]

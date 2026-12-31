@@ -176,6 +176,25 @@ pub(super) async fn find_connection(db: &mut SqliteConnection, id: &str) -> AppR
     connection(row, accounts).map(Some)
 }
 
+async fn insert_accounts(db: &mut SqliteConnection, accounts: &[BankAccount]) -> AppResult<()> {
+    for account in accounts {
+        sqlx::query(INSERT_ACCOUNT_SQL)
+            .bind(&account.id)
+            .bind(&account.connection_id)
+            .bind(&account.account_id)
+            .bind(&account.external_id)
+            .bind(&account.name)
+            .bind(&account.official_name)
+            .bind(&account.mask)
+            .bind(account.kind.as_str())
+            .bind(&account.iso_currency_code)
+            .bind(&account.import_from)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn sync_cursor(db: &mut SqliteConnection, connection_id: &str) -> AppResult<Option<String>> {
     let cursor = sqlx::query_scalar::<_, Option<String>>("SELECT sync_cursor FROM bank_connections WHERE id = ?1")
         .bind(connection_id)
@@ -289,22 +308,15 @@ impl BankConnectionStore for SqliteStore {
             .execute(&mut *transaction)
             .await?;
 
-        for account in &connection.accounts {
-            sqlx::query(INSERT_ACCOUNT_SQL)
-                .bind(&account.id)
-                .bind(&connection.id)
-                .bind(&account.account_id)
-                .bind(&account.external_id)
-                .bind(&account.name)
-                .bind(&account.official_name)
-                .bind(&account.mask)
-                .bind(account.kind.as_str())
-                .bind(&account.iso_currency_code)
-                .bind(&account.import_from)
-                .execute(&mut *transaction)
-                .await?;
-        }
+        insert_accounts(&mut transaction, &connection.accounts).await?;
 
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn insert_bank_accounts(&self, accounts: &[BankAccount]) -> AppResult<()> {
+        let mut transaction = self.pool.begin().await?;
+        insert_accounts(&mut transaction, accounts).await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -344,7 +356,7 @@ impl BankConnectionStore for SqliteStore {
             .await?;
             if written.rows_affected() == 0 {
                 return Err(AppError::new(
-                    "These accounts changed while you were editing them. Open Manage again and retry.",
+                    "These accounts changed while you were editing them. Close this and press \"Manage\" to try again.",
                 ));
             }
         }

@@ -177,6 +177,15 @@ export class StubBankService implements BankService {
         return connection;
     }
 
+    async loadBankAccounts(connectionId: string): Promise<BankConnection> {
+        await pause();
+        const connection = this.connections.find((item) => item.id === connectionId);
+        if (!connection) {
+            throw new Error("That bank is no longer connected.");
+        }
+        return connection;
+    }
+
     async updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]> {
         await pause();
         const connection = this.connections.find((item) => item.id === connectionId);

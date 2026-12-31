@@ -51,7 +51,6 @@ pub struct LinkedBank {
     pub external_id: String,
     pub institution_id: Option<String>,
     pub institution_name: Option<String>,
-    pub accounts: Vec<ReportedBankAccount>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +107,7 @@ pub trait BankProviderAdapter: Send + Sync {
     async fn start_sign_in(&self, client_user_id: &str) -> AppResult<StartedBankSignIn>;
     async fn check_sign_in(&self, sign_in: &StartedBankSignIn) -> AppResult<BankSignInOutcome>;
     async fn complete_sign_in(&self, connection_id: &str, sign_in: &FinishedBankSignIn) -> AppResult<LinkedBank>;
+    async fn fetch_accounts(&self, connection: &BankConnection) -> AppResult<Vec<ReportedBankAccount>>;
     async fn discard(&self, connection_id: &str, bank: &LinkedBank);
     async fn start_repair(&self, connection: &BankConnection, client_user_id: &str) -> AppResult<StartedBankSignIn>;
     async fn check_repair(

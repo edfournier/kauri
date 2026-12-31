@@ -31,4 +31,5 @@
 | Form validation and notes about what's on screen | Inline, in an `Alert`                                                   |
 
 - Failed queries and mutations already show a toast, through the caches in `query-client.ts`. Adding another shows the error twice. Use `meta.errorPrefix` to give a mutation's error some context.
+- When a message tells the user to use a button, write "press" and put the button's exact label in quotes: Press "Manage" to try again.
 - Never show an empty state when loading failed. It tells the user their data is gone. Pick out failed queries with `failedLoad`, and disable actions that need the missing data.

@@ -14,11 +14,19 @@ type BankGroupProps = {
     connection: BankConnection;
     children: ReactNode;
     signInDisabled: boolean;
+    manageDisabled: boolean;
     onSignIn: () => void;
     onManage: () => void;
 };
 
-export function BankGroup({ connection, children, signInDisabled, onSignIn, onManage }: BankGroupProps) {
+export function BankGroup({
+    connection,
+    children,
+    signInDisabled,
+    manageDisabled,
+    onSignIn,
+    onManage,
+}: BankGroupProps) {
     const name = connection.institutionName ?? "Bank";
     const needsSignIn = connection.status === "reconnect_required";
 
@@ -55,7 +63,7 @@ export function BankGroup({ connection, children, signInDisabled, onSignIn, onMa
                             Sign in again
                         </Button>
                     )}
-                    <Button variant="ghost" size="sm" icon={Settings2} onClick={onManage}>
+                    <Button variant="ghost" size="sm" icon={Settings2} onClick={onManage} disabled={manageDisabled}>
                         Manage
                     </Button>
                     <DisconnectBank connection={connection} />

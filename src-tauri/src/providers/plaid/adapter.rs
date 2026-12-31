@@ -198,35 +198,30 @@ impl BankProviderAdapter for PlaidProvider {
             .await
             .map_err(plaid_error)?;
 
-        let saved = async {
-            let accounts = self
-                .api
-                .get_accounts(&credentials, &exchange.access_token)
-                .await
-                .map_err(plaid_error)?;
-
-            let token_key = SecretKey::plaid_access_token(connection_id);
-            self.tokens.set(&token_key, &exchange.access_token).await?;
-            Ok::<Vec<PlaidAccount>, AppError>(accounts)
+        let token_key = SecretKey::plaid_access_token(connection_id);
+        if let Err(error) = self.tokens.set(&token_key, &exchange.access_token).await {
+            self.forget_item(&credentials, &exchange.access_token, &exchange.item_id)
+                .await;
+            return Err(error);
         }
-        .await;
-
-        let accounts = match saved {
-            Ok(accounts) => accounts,
-            Err(error) => {
-                self.forget_item(&credentials, &exchange.access_token, &exchange.item_id)
-                    .await;
-                return Err(error);
-            }
-        };
 
         Ok(LinkedBank {
             provider: sign_in.provider,
             external_id: exchange.item_id,
             institution_id: sign_in.institution_id.clone(),
             institution_name: sign_in.institution_name.clone(),
-            accounts: accounts.into_iter().map(reported_account).collect(),
         })
+    }
+
+    async fn fetch_accounts(&self, connection: &BankConnection) -> AppResult<Vec<ReportedBankAccount>> {
+        let (credentials, access_token) = self.item_access(connection).await?;
+
+        let accounts = self
+            .api
+            .get_accounts(&credentials, &access_token)
+            .await
+            .map_err(plaid_error)?;
+        Ok(accounts.into_iter().map(reported_account).collect())
     }
 
     async fn discard(&self, connection_id: &str, bank: &LinkedBank) {
@@ -319,8 +314,6 @@ impl BankProviderAdapter for PlaidProvider {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
-
     use super::*;
     use crate::models::BankConnectionStatus;
     use crate::providers::plaid::api::PlaidBalances;
@@ -424,7 +417,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn linking_stores_the_access_token_under_the_connection_and_reports_the_accounts() {
+    async fn linking_stores_the_access_token_under_the_connection() {
         let Plaid {
             provider, api, tokens, ..
         } = configured().await;
@@ -442,7 +435,6 @@ mod tests {
         );
         assert_eq!(linked.external_id, "item-1");
         assert_eq!(linked.institution_name.as_deref(), Some("First Platypus Bank"));
-        assert_eq!(linked.accounts.len(), 4);
         assert_eq!(
             token(&tokens, "connection-1").await.as_deref(),
             Some("access-sandbox-1")
@@ -599,12 +591,27 @@ mod tests {
         assert_eq!(check().await.unwrap(), BankRepairOutcome::Repaired);
     }
 
+    struct UnwritableSecrets;
+
+    #[async_trait]
+    impl SecretStore for UnwritableSecrets {
+        async fn get(&self, _key: &SecretKey) -> AppResult<Option<Secret>> {
+            Ok(None)
+        }
+
+        async fn set(&self, _key: &SecretKey, _secret: &Secret) -> AppResult<()> {
+            Err(AppError::new("locked"))
+        }
+
+        async fn delete(&self, _key: &SecretKey) -> AppResult<bool> {
+            Ok(false)
+        }
+    }
+
     #[tokio::test]
-    async fn failed_account_fetch_removes_the_plaid_item_and_keeps_no_token() {
-        let Plaid {
-            provider, api, tokens, ..
-        } = configured().await;
-        api.accounts_fail.store(true, Ordering::SeqCst);
+    async fn a_token_that_cannot_be_saved_removes_the_plaid_item() {
+        let Plaid { mut provider, api, .. } = configured().await;
+        provider.tokens = Arc::new(UnwritableSecrets);
 
         assert!(provider
             .complete_sign_in("connection-1", &finished_sign_in("public-sandbox-1"))
@@ -612,7 +619,6 @@ mod tests {
             .is_err());
 
         assert_eq!(*api.removed_access_tokens.lock().unwrap(), ["access-sandbox-1"]);
-        assert!(token(&tokens, "connection-1").await.is_none());
     }
 
     #[tokio::test]
