@@ -11,6 +11,8 @@ You need your own Plaid credentials in [Settings](settings.md) first.
 3. Come back to Kauri, which notices when you've finished.
 4. [Choose which accounts to add](linking-and-syncing.md). You can skip this and do it later under Manage.
 
+If your bank connects but its accounts don't load, choose Manage to try again. Don't connect it again, because that uses another Plaid connection.
+
 You sign in through your browser, not inside Kauri, so your bank's own sign-in page, your password manager and your passkeys all work. Kauri never sees your bank password.
 
 While Kauri waits:

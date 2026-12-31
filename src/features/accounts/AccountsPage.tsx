@@ -33,7 +33,7 @@ export function AccountsPage() {
     const connections = useBankConnections();
     const settings = useSettings();
     const mutations = useAccountMutations();
-    const { updateAccounts, sync } = useBankMutations();
+    const { loadAccounts, updateAccounts, sync } = useBankMutations();
 
     const [choosingMethod, setChoosingMethod] = useState(false);
     const [editing, setEditing] = useState<Editing>();
@@ -41,12 +41,32 @@ export function AccountsPage() {
     const [deleting, setDeleting] = useState<Account>();
 
     const connectBank = useConnectBank({
-        onConnected: (connection) => setPicking({ connection, afterConnect: true }),
+        onConnected: startPicking,
         onRepaired: () => sync.mutate(),
     });
 
     const canConnect = plaidConfigured(settings.data ?? []);
     const saveMutation = editing?.mode === "edit" ? mutations.update : mutations.create;
+
+    function startPicking(connection: BankConnection) {
+        if (connection.accounts.length > 0) {
+            setPicking({ connection, afterConnect: true });
+        } else {
+            notify.error(
+                `Connected ${bankName(connection)}, but couldn't load its accounts. Press "Manage" to try again.`,
+            );
+        }
+    }
+
+    function manage(connection: BankConnection) {
+        if (connection.accounts.length > 0) {
+            setPicking({ connection, afterConnect: false });
+        } else {
+            loadAccounts.mutate(connection.id, {
+                onSuccess: (loaded) => setPicking({ connection: loaded, afterConnect: true }),
+            });
+        }
+    }
 
     function startAdding() {
         if (canConnect) {
@@ -170,7 +190,8 @@ export function AccountsPage() {
                                 connection={connection}
                                 signInDisabled={connectBank.busy}
                                 onSignIn={() => connectBank.repair(connection)}
-                                onManage={() => setPicking({ connection, afterConnect: false })}
+                                manageDisabled={loadAccounts.isPending}
+                                onManage={() => manage(connection)}
                             >
                                 {bankAccounts.length ? (
                                     <AccountList accounts={bankAccounts} onEdit={editAccount} />

@@ -6,8 +6,8 @@ use async_trait::async_trait;
 
 use crate::error::AppResult;
 use crate::models::{
-    Account, BankConnection, BankConnectionStatus, BudgetCategory, CategoryKind, FinanceTransaction, MonthlyPlan,
-    SettingId, TransactionOwnership, TransactionQuery, TransactionSource, TransactionStatus,
+    Account, BankAccount, BankConnection, BankConnectionStatus, BudgetCategory, CategoryKind, FinanceTransaction,
+    MonthlyPlan, SettingId, TransactionOwnership, TransactionQuery, TransactionSource, TransactionStatus,
 };
 
 #[async_trait]
@@ -25,6 +25,7 @@ pub trait BankConnectionStore: Send + Sync {
     async fn list_bank_connections(&self) -> AppResult<Vec<BankConnection>>;
     async fn find_bank_connection(&self, id: &str) -> AppResult<Option<BankConnection>>;
     async fn insert_bank_connection(&self, connection: &BankConnection) -> AppResult<()>;
+    async fn insert_bank_accounts(&self, accounts: &[BankAccount]) -> AppResult<()>;
     async fn update_bank_links(&self, update: &BankLinkUpdate) -> AppResult<()>;
     async fn find_sync_cursor(&self, connection_id: &str) -> AppResult<Option<String>>;
     async fn begin_bank_sync(&self) -> AppResult<Box<dyn BankSyncTransaction>>;

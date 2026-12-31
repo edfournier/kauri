@@ -69,6 +69,7 @@ export interface BankService {
     openSignIn(signInId: string): Promise<void>;
     checkSignIn(signInId: string): Promise<BankSignInStatus>;
     cancelSignIn(signInId: string): Promise<BankSignInStatus>;
+    loadBankAccounts(connectionId: string): Promise<BankConnection>;
     updateBankAccounts(connectionId: string, changes: BankAccountChanges): Promise<Account[]>;
     syncBanks(): Promise<BankSyncResult>;
     disconnectBank(id: string): Promise<BankDisconnection>;

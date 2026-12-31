@@ -28,6 +28,10 @@ export class TauriBankService implements BankService {
         return call(commands.cancelBankSignIn(signInId));
     }
 
+    loadBankAccounts(connectionId: string) {
+        return call(commands.loadBankAccounts(connectionId));
+    }
+
     updateBankAccounts(connectionId: string, changes: BankAccountChanges) {
         return call(commands.updateBankAccounts(connectionId, changes));
     }

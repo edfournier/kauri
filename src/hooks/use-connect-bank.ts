@@ -24,7 +24,7 @@ function repairedMessage(connection: BankConnection) {
 function notifyAfterLeaving(status: BankSignInStatus) {
     if (status.kind === "connected") {
         notify.success(
-            `Connected ${bankName(status.connection)}. Choose its accounts under Manage on the Accounts page.`,
+            `Connected ${bankName(status.connection)}. Press "Manage" on the Accounts page to choose its accounts.`,
         );
     } else if (status.kind === "repaired") {
         notify.success(repairedMessage(status.connection));
