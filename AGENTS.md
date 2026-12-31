@@ -3,7 +3,9 @@
 This file provides guidance to coding agents working in this repository.
 
 - Kauri is a personal finance desktop app (category budgets and expense tracking): a Tauri shell with a React + TypeScript + Tailwind frontend.
-- `todo.md` holds the feature list, roadmap, and open technical follow-ups. Check it before planning larger work. It's a local file that git ignores, so it may be missing.
+- `todo.md` holds the open work. Check it before planning larger work. It's a local file that git ignores, so it may be missing.
+    - It has two sections: "Working" for planned features and fixes, and "Review Findings (Backlog)" for non-blocking findings from code reviews.
+    - Keep each section a simple bulleted list of short, plain sentences, with no nested bullets.
 
 ## Critical Rules
 
@@ -96,7 +98,7 @@ A doc that has drifted from the code is worse than none, so docs change with the
     - Report only bugs that the branch's own changes introduce in the behavior they set out to add, and leave out problems that were already there. Don't drop a finding because you disagree with it: report it and say why.
     - Check the claims in the affected docs against the code, and fix any that are wrong in this branch before the commit. They never go to `todo.md`.
     - Label each finding blocking (a likely bug in normal use, data loss, or a security issue) or non-blocking (an unlikely case or a minor effect), and report them grouped that way.
-    - Add the other non-blocking findings to `todo.md`.
+    - Add the other non-blocking findings to "Review Findings (Backlog)" in `todo.md`.
     - If there are blocking findings, report them, go back to step 5, and repeat steps 6 to 8.
 9. **Commit.** Once the review is clean, ask the user before committing, so they can review the diff.
     - Use [Conventional Commits](https://www.conventionalcommits.org) for every commit message: `type: summary`, with a type such as `feat`, `fix`, `refactor`, `docs`, `style`, `test` or `chore`.
@@ -108,7 +110,6 @@ A doc that has drifted from the code is worse than none, so docs change with the
 ### Pull Requests
 
 - Push review fixes as new commits on the same branch.
-- Never approve a pull request or bypass protection.
 - During solo development, protection requires 0 approvals, because GitHub does not let authors approve their own pull requests. The user's go-ahead in chat is the approval.
 - Every description uses this template:
 
@@ -139,9 +140,7 @@ A doc that has drifted from the code is worse than none, so docs change with the
 
 - Avoid code comments unless they're absolutely needed to clarify behavior.
 - Use blank lines to separate logical groups (imports, validation, building values, and so on) in both Rust and TypeScript. Don't leave dense walls of code. The exception is Rust trait declarations: list method signatures with no blank lines between them.
-- Keep Rust `mod.rs` files short: module declarations, re-exports, trait declarations, plain data types and small shared helpers.
-    - A sizeable implementation or its tests go in their own file in that folder, re-exported from `mod.rs` with `pub use`.
-    - Only make a folder when a module needs several files. Otherwise keep it as a single file next to its siblings (like `service/banks.rs` and `service/sync.rs`).
+- Keep Rust `mod.rs` files short: module declarations, re-exports, trait declarations, plain data types and small shared helpers. A sizeable implementation or its tests go in their own file in that folder, re-exported from `mod.rs` with `pub use`.
 - Run `mise run format` after changing code, and `mise run check` (ESLint plus Prettier) before finishing. For Rust also run `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets` and `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 ## Repo Organization
