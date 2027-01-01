@@ -121,17 +121,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_secret_reads_as_none() {
-        let store = mock_store();
-
-        assert!(store
-            .get(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
-            .await
-            .unwrap()
-            .is_none());
-    }
-
-    #[tokio::test]
     async fn access_tokens_are_stored_per_connection() {
         let store = mock_store();
         let first = SecretKey::plaid_access_token("connection-1");
@@ -141,26 +130,6 @@ mod tests {
 
         assert_eq!(store.get(&first).await.unwrap().unwrap().expose(), "access-sandbox-1");
         assert!(store.get(&second).await.unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn set_then_get_round_trips() {
-        let store = mock_store();
-
-        store
-            .set(
-                &SecretKey::Setting(SettingId::PlaidSandboxSecret),
-                &Secret::new("sandbox-secret"),
-            )
-            .await
-            .unwrap();
-        let secret = store
-            .get(&SecretKey::Setting(SettingId::PlaidSandboxSecret))
-            .await
-            .unwrap()
-            .unwrap();
-
-        assert_eq!(secret.expose(), "sandbox-secret");
     }
 
     #[tokio::test]

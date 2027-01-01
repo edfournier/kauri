@@ -77,7 +77,7 @@ A doc that has drifted from the code is worse than none, so docs change with the
 - Every change follows these steps, in order. Each "ask" is a stop: wait for the user's answer before going on.
 
 1. **Change.** The user describes a change.
-2. **Questions.** Reach a shared understanding with the user before planning. Don't jump straight to a plan, and don't make assumptions on their behalf.
+2. **Questions.** Reach a shared understanding with the user before planning. Don't jump straight to a plan, and don't make assumptions on their behalf. Grill them, make sure they themselves know what they're asking for!
     - First read the docs for the area (see "Docs") and the relevant code, so you only ask what they can't answer.
     - Ask about anything that would change the plan: the goal, scope, behavior, edge cases, design choices and tradeoffs.
     - Give a recommended answer to every question, with a short reason.

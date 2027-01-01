@@ -85,13 +85,4 @@ mod tests {
         assert_eq!(environment.as_deref(), Some("production"));
         assert!(store.get_setting(SettingId::PlaidClientId).await.unwrap().is_none());
     }
-
-    #[tokio::test]
-    async fn an_empty_batch_changes_nothing() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-
-        store.write_settings(&[]).await.unwrap();
-
-        assert!(store.get_setting(SettingId::PlaidEnvironment).await.unwrap().is_none());
-    }
 }

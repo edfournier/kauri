@@ -478,14 +478,6 @@ mod tests {
         }
     }
 
-    fn card_bank(id: &str, external_id: &str) -> BankConnection {
-        bank_connection(
-            id,
-            external_id,
-            vec![bank_account(&format!("{id}-card"), id, BankAccountKind::CreditCard)],
-        )
-    }
-
     fn two_account_bank() -> BankConnection {
         bank_connection(
             "bank-1",
@@ -562,56 +554,6 @@ mod tests {
 
         let connection = store.find_bank_connection("bank-1").await.unwrap().unwrap();
         assert_eq!(connection.accounts[0].account_id.as_deref(), Some("mine"));
-    }
-
-    #[tokio::test]
-    async fn linking_an_existing_account_updates_it() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        store.insert_bank_connection(&checking_bank()).await.unwrap();
-        store
-            .insert_account(&checking_account("mine", "My checking"))
-            .await
-            .unwrap();
-
-        store
-            .update_bank_links(&BankLinkUpdate {
-                renamed_accounts: vec![AccountRename {
-                    id: "mine".into(),
-                    name: "Account checking".into(),
-                }],
-                links: vec![linked("checking", "mine")],
-                ..BankLinkUpdate::default()
-            })
-            .await
-            .unwrap();
-
-        let account = store.find_account("mine").await.unwrap().unwrap();
-        assert_eq!(account.name, "Account checking");
-        assert_eq!(account.account_type, AccountType::Checking);
-        assert_eq!(account.link.unwrap().connection_id, "bank-1");
-    }
-
-    #[tokio::test]
-    async fn unlinking_keeps_the_kauri_account() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        store.insert_bank_connection(&checking_bank()).await.unwrap();
-        store
-            .update_bank_links(&link_new("checking", "mine", "Checking"))
-            .await
-            .unwrap();
-
-        store
-            .update_bank_links(&BankLinkUpdate {
-                links: vec![unlinked("checking", "mine")],
-                ..BankLinkUpdate::default()
-            })
-            .await
-            .unwrap();
-
-        let connection = store.find_bank_connection("bank-1").await.unwrap().unwrap();
-        assert_eq!(connection.accounts[0].account_id, None);
-        let kept = store.find_account("mine").await.unwrap().unwrap();
-        assert_eq!(kept.link, None);
     }
 
     #[tokio::test]
@@ -887,28 +829,6 @@ mod tests {
 
         assert_eq!(needs_sign_in, BankConnectionStatus::ReconnectRequired);
         assert_eq!(synced, BankConnectionStatus::Connected);
-    }
-
-    #[tokio::test]
-    async fn linking_can_restart_the_bank_sync() {
-        let store = linked_checking().await;
-        store.apply_bank_sync(&sync(None, "cursor-1")).await.unwrap();
-        store
-            .insert_bank_connection(&card_bank("bank-2", "item-2"))
-            .await
-            .unwrap();
-
-        store
-            .update_bank_links(&BankLinkUpdate {
-                new_accounts: vec![checking_account("card", "Card")],
-                links: vec![linked("bank-2-card", "card")],
-                clear_sync_cursor: Some("bank-1".into()),
-                ..BankLinkUpdate::default()
-            })
-            .await
-            .unwrap();
-
-        assert_eq!(store.find_sync_cursor("bank-1").await.unwrap(), None);
     }
 
     #[tokio::test]

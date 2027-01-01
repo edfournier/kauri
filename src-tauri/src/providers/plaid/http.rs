@@ -712,7 +712,6 @@ mod tests {
 
         assert_eq!(exchange.access_token.expose(), "access-sandbox-1");
         assert_eq!(exchange.item_id, "item-1");
-        assert_eq!(format!("{:?}", exchange.access_token), "Secret([redacted])");
     }
 
     #[tokio::test]

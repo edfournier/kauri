@@ -15,3 +15,10 @@
 - The browser demo runs the stub services, so it says nothing about the Rust rules.
 - The in-memory store has a single connection, so it can't show how a sync and another write block each other. Those tests need a temporary database file, like the ones in `bank_sync.rs`.
 - In-memory stores start empty, so passing store tests don't show that a migration keeps existing rows.
+
+## What to Test
+
+- A test must be able to fail. If no realistic mistake in Kauri's code would break it, don't write it.
+- Don't test what the types already prove, how a library behaves, or that a removed feature is still gone.
+- Test each rule once, in the layer that owns it. Test it again in another layer only for what that layer adds, such as passing the right values through.
+- Before deleting a duplicate, find the test that still covers the behavior and keep it. Never remove both halves of a pair.
