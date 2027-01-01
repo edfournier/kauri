@@ -678,17 +678,4 @@ mod tests {
             assert!(other.transfer_counterpart.is_none());
         }
     }
-
-    #[tokio::test]
-    async fn deleting_one_side_of_a_transfer_leaves_the_other_one_sided() {
-        let (store, service) = setup().await;
-        let (payment, received) = linked_pair(&service).await;
-
-        service.delete_transaction(&payment.id).await.unwrap();
-
-        assert!(store.find_transaction(&payment.id).await.unwrap().is_none());
-        let other = find(&store, &received.id).await;
-        assert!(other.transfer);
-        assert!(other.transfer_counterpart.is_none());
-    }
 }

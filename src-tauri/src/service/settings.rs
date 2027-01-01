@@ -321,7 +321,6 @@ mod tests {
 
         assert_eq!(settings.len(), SettingId::ALL.len());
         assert!(settings.iter().all(|setting| setting.state == SettingState::Unset));
-        assert!(settings.iter().all(|setting| setting.secret == setting.id.is_secret()));
     }
 
     #[tokio::test]

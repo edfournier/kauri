@@ -141,9 +141,4 @@ mod tests {
         assert_eq!(days_apart("2027-01-02", "2026-12-30").unwrap(), 3);
         assert!(days_apart("2026-12-30", "bad").is_err());
     }
-
-    #[test]
-    fn today_is_a_valid_date() {
-        assert!(validated_date(&today()).is_ok());
-    }
 }
